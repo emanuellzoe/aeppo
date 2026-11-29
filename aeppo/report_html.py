@@ -63,6 +63,8 @@ position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
 .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted);margin:0 0 8px}
 .file{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:0 0 14px;overflow:hidden}
 .file header{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.file>details>summary{list-style:none;cursor:pointer}.file>details>summary::-webkit-details-marker{display:none}
+.file>details:not([open])>summary header{border-bottom:0}.file .fold{margin-left:auto;font-size:12px}.file .fold::after{content:"show code"}.file>details[open] .fold::after{content:"hide code"}
 .file header .mono{overflow-wrap:anywhere}
 .code{background:var(--code);overflow-x:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .note{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -217,7 +219,12 @@ def _file_block(path, items, excerpt, anchor, section_label, sample=False):
     if rest:
         rows.append('<div class="note"><p class="muted">Line not shown:</p></div>')
         rows.extend(_note(item).replace('<div class="note">', '<div class="note"><p class="mono muted">line {}</p>'.format(item.line), 1) for item in rest)
-    return '<section class="file{}" id="{}">{}<div class="code">{}</div></section>'.format(" sample" if sample else "", anchor, head, "".join(rows))
+    # High and medium findings open with their code; low-only files and tests and samples start
+    # folded so a large report stays readable (a click on the header shows the code).
+    opened = "" if sample or worst == "low" else " open"
+    head = head.replace("</header>", '<span class="fold muted"></span></header>', 1)
+    return '<section class="file{}" id="{}"><details{}><summary>{}</summary><div class="code">{}</div></details></section>'.format(
+        " sample" if sample else "", anchor, opened, head, "".join(rows))
 
 
 def _dependency_table(findings, details):

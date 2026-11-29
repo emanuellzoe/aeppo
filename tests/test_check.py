@@ -202,6 +202,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('<details class="t-sample"><summary>', out)  # closed by default
         self.assertIn('<section class="file sample"', out)
+        self.assertRegex(out, r'<section class="file sample" id="f\d+"><details><summary>')  # folded
+        self.assertRegex(out, r'<section class="file" id="f0"><details open><summary>')
         self.assertLess(out.index('id="f0"'), out.index('<section class="file sample"'))  # app.py comes first
         self.assertIn('class="card s-sample"', out)
 
