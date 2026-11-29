@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.13.0 (2026-11-29)
 
 - New rules for content a reviewer cannot read: `BIN001` (committed ELF, Mach-O or PE executables and shared libraries, found by their header bytes whatever their size), `OBF001` (large base64 or hex blobs in source, `high` when the file also decodes and runs code), `OBF002` (minified or packed source lines) and `SRC002` (words mixing Latin letters with lookalike Cyrillic or Greek letters). In `aeppo check`, a binary outside tests and examples makes the verdict `REVIEW`.
 - HTML report: files with only low findings, and tests and examples, start folded; a click on the file header shows the code. Files with high or medium findings stay open.
