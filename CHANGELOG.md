@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.14.0 (2026-12-03)
 
 - `aeppo inventory` lists global npm and pnpm packages, pipx apps and VS Code/Cursor/VSCodium/Windsurf/Kiro extensions from their metadata files (no installed tool is run), checks every package version they contain in OSV.dev, and compares extensions with Microsoft's list of malicious extensions (`EXT001`) and flags extensions installed from a `.vsix` file (`EXT002`). One line per tool with the command that upgrades it; `--details` lists every advisory; `--offline` makes no lookups.
 
