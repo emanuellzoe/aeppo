@@ -1,0 +1,125 @@
+"""aeppo inventory: reads metadata from a fake home directory; never runs a tool or uses the network."""
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from aeppo import inventory, osv
+
+from test_osv import FakeOSV, record
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def package_json(path, name, version, **extra):
+    write(path / "package.json", json.dumps(dict(name=name, version=version, **extra)))
+
+
+PNPM_LOCK = "lockfileVersion: '9.0'\n\nimporters:\n  .:\n    dependencies:\n      demo-deploy:\n        version: 2.0.0\n\npackages:\n\n  demo-deploy@2.0.0:\n    resolution: {integrity: x}\n\n  undici@5.28.4:\n    resolution: {integrity: y}\n"
+
+
+class FakeHome:
+    def __init__(self):
+        self.directory = tempfile.TemporaryDirectory()
+        home = self.home = Path(self.directory.name)
+        npm = home / ".nvm" / "versions" / "node" / "v24.0.0" / "lib" / "node_modules"
+        package_json(npm / "demo-cli", "demo-cli", "1.0.0")
+        package_json(npm / "demo-cli" / "node_modules" / "left-pad", "left-pad", "1.3.0")
+        package_json(npm / "demo-cli" / "node_modules" / "@scope" / "util", "@scope/util", "0.1.0")
+        package_json(npm / "demo-cli" / "node_modules" / "@scope" / "util" / "node_modules" / "deep", "deep", "2.0.0")
+        if hasattr(os, "symlink"):
+            # A loop must not make the walk run forever.
+            os.symlink(str(npm / "demo-cli" / "node_modules"), str(npm / "demo-cli" / "node_modules" / "left-pad" / "node_modules"))
+        pnpm = home / "Library" / "pnpm" / "global" / "v11" / "abc123"
+        write(pnpm / "package.json", json.dumps({"dependencies": {"demo-deploy": "^2.0.0"}}))
+        write(pnpm / "pnpm-lock.yaml", PNPM_LOCK)
+        site = home / "Library" / "Application Support" / "pipx" / "venvs" / "demo-tool" / "lib" / "python3.12" / "site-packages"
+        write(site / "demo_tool-0.5.0.dist-info" / "METADATA", "Metadata-Version: 2.1\nName: demo_tool\nVersion: 0.5.0\n\nName: not-a-header\n")
+        write(site / "requests-2.0.0.dist-info" / "METADATA", "Metadata-Version: 2.1\nName: requests\nVersion: 2.0.0\n")
+        extensions = home / ".vscode" / "extensions"
+        write(extensions / "extensions.json", json.dumps([
+            {"identifier": {"id": "good.theme"}, "version": "1.0.0", "relativeLocation": "good.theme-1.0.0", "metadata": {"source": "gallery"}},
+            {"identifier": {"id": "Side.Loaded"}, "version": "0.0.1", "relativeLocation": "side.loaded-0.0.1", "metadata": {"source": "vsix"}},
+            {"identifier": {"id": "bad.stealer"}, "version": "9.9.9", "relativeLocation": "bad.stealer-9.9.9", "metadata": {"source": "gallery"}},
+            {"identifier": {"id": "good.theme"}, "version": "0.9.0", "relativeLocation": "good.theme-0.9.0", "metadata": {"source": "gallery"}},
+        ]))
+        write(extensions / ".obsolete", json.dumps({"good.theme-0.9.0": True}))
+
+    def close(self):
+        self.directory.cleanup()
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeHome()
+        self.home = self.fake.home
+
+    def tearDown(self):
+        self.fake.close()
+
+    def collect(self):
+        return inventory.collect(inventory.discover(self.home, env={}, system_paths=False))
+
+    def test_discovers_and_reads_metadata(self):
+        found = {(source.kind, tool.name, tool.version): sorted((p.name, p.version) for p in tool.packages) for source, tools in self.collect() for tool in tools}
+        self.assertEqual(found[("npm", "demo-cli", "1.0.0")], [("@scope/util", "0.1.0"), ("deep", "2.0.0"), ("demo-cli", "1.0.0"), ("left-pad", "1.3.0")])
+        self.assertEqual(found[("pnpm", "demo-deploy", "2.0.0")], [("demo-deploy", "2.0.0"), ("undici", "5.28.4")])
+        self.assertEqual(found[("pipx", "demo-tool", "0.5.0")], [("demo-tool", "0.5.0"), ("requests", "2.0.0")])
+        extensions = sorted((name, version) for kind, name, version in found if kind == "extensions")
+        self.assertEqual(extensions, [("bad.stealer", "9.9.9"), ("good.theme", "1.0.0"), ("side.loaded", "0.0.1")])
+
+    def test_findings_and_verdict(self):
+        fake = FakeOSV({("npm", "undici", "5.28.4"): ["GHSA-aaaa-bbbb-cccc"], ("PyPI", "requests", "2.0.0"): ["PYSEC-2026-1"]},
+                       {"GHSA-aaaa-bbbb-cccc": record("GHSA-aaaa-bbbb-cccc", "undici", database_specific={"severity": "HIGH"}),
+                        "PYSEC-2026-1": record("PYSEC-2026-1", "requests", "PyPI")})
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = inventory.run(home=self.home, env={}, system_paths=False, client=osv.Client(fetch=fake), fetch_marketplace=lambda url: {"malicious": ["Bad.Stealer"]})
+        text = out.getvalue()
+        self.assertEqual(code, 3)
+        self.assertIn("DANGER", text)
+        self.assertIn("[DANGER] bad.stealer 9.9.9 (VS Code extensions)", text)
+        self.assertIn("[REVIEW] side.loaded 0.0.1 (VS Code extensions)", text)
+        self.assertIn("-> pnpm add -g demo-deploy@latest", text)
+        self.assertIn("-> pipx upgrade demo-tool", text)
+        self.assertNotIn(str(self.home), text)  # paths under home are shown as ~
+        self.assertIn("~/Library/pnpm/global/v11/abc123", text)
+
+    def test_offline_makes_no_requests(self):
+        def refuse(*_args):
+            raise AssertionError("network used")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = inventory.run(offline=True, home=self.home, env={}, system_paths=False, client=osv.Client(fetch=refuse), fetch_marketplace=refuse)
+        self.assertEqual(code, 1)  # the .vsix extension needs no lookup
+        self.assertIn("offline", out.getvalue())
+        self.assertIn("side.loaded", out.getvalue())
+
+    def test_json_report(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            inventory.run(output_format="json", offline=True, home=self.home, env={})
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["verdict"], "review")
+        self.assertEqual({source["kind"] for source in data["sources"]}, {"npm", "pnpm", "pipx", "extensions"})
+
+    def test_homebrew_npm_upgrades_with_brew(self):
+        source = inventory.Source("npm", "npm global", Path("/opt/homebrew/lib/node_modules"))
+        tool = inventory.Tool("npm", "npm", "11.0.0", source.root / "npm", [], {})
+        self.assertEqual(inventory.upgrade_command(source, tool), "brew upgrade node")
+        self.assertEqual(inventory.upgrade_command(source._replace(root=Path("/x/lib/node_modules")), tool), "npm install -g npm@latest")
+
+    def test_empty_home(self):
+        with tempfile.TemporaryDirectory() as empty:
+            sources = inventory.discover(empty, env={}, system_paths=False)
+        self.assertEqual(sources, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -168,6 +168,33 @@ The page is safe to open even when the repository is hostile: every value from t
 
 `NO KNOWN ISSUES` is not a guarantee. aeppo finds known risky patterns in text; new or obfuscated malware, a malicious dependency that no database lists yet, or harm done at run time can all be missed. Install and run code you do not trust in a disposable VM or container.
 
+## Checking what is already installed
+
+```sh
+aeppo inventory              # global npm/pnpm packages, pipx apps and editor extensions
+aeppo inventory --details    # every advisory and the package that has it
+aeppo inventory --offline    # only list what is installed; no lookups
+aeppo inventory --format json --output inventory.json
+```
+
+`aeppo inventory` lists the tools installed on this machine and checks every package version they contain, including dependencies, in OSV.dev. It reads metadata files only and never runs an installed tool:
+
+| Source | Read from |
+|---|---|
+| npm global packages | `package.json` of each package and of every package under its `node_modules`, in the npm prefix (`NPM_CONFIG_PREFIX`, Homebrew, `/usr/local`, nvm, Volta, fnm) |
+| pnpm global packages | `pnpm-lock.yaml` of each global install (`PNPM_HOME`) |
+| pipx apps | `*.dist-info/METADATA` in each pipx virtual environment (`PIPX_HOME`) |
+| VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
+
+The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (`npm install -g NAME@latest`, `pnpm add -g NAME@latest`, `pipx upgrade NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
+
+Only package names, ecosystems and versions are sent to OSV.dev. Editor extensions are compared with the list of malicious extensions that Microsoft publishes for VS Code (`https://main.vscode-cdn.net/extensions/marketplace.json`, downloaded without sending anything about this machine). `--offline` does neither.
+
+| Rule | What it reports |
+|---|---|
+| `EXT001` | Installed editor extension on the marketplace's malicious list |
+| `EXT002` | Editor extension installed from a `.vsix` file rather than the marketplace |
+
 ## Known-vulnerable and malicious dependencies
 
 `aeppo scan PATH --osv` reads the exact versions pinned in lockfiles and looks them up in [OSV.dev](https://osv.dev/), which aggregates the GitHub Advisory Database, PyPA, RustSec, the Go vulnerability database, RubySec and the [OpenSSF Malicious Packages](https://github.com/ossf/malicious-packages) feed.

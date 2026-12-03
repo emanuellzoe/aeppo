@@ -1,6 +1,6 @@
 # Design: `aeppo inventory`
 
-Status: planned. This document describes the next command; nothing here is implemented yet.
+Status: step 1 (npm, pnpm, pipx and editor extensions) is implemented; cargo, Homebrew formulae and `--projects` are planned. See the README for usage.
 
 ## Why
 
@@ -29,7 +29,7 @@ Locations are found from well-known paths and environment variables (`NPM_CONFIG
 ## Checks
 
 - `VULN001` and `MAL001` for every package version OSV.dev knows, with the upgrade that fixes them.
-- Extensions: publisher, version and install date, and a flag for extensions that declare
+- Extensions (implemented: the marketplace malicious list and `.vsix` installs; planned: the rest): publisher, version and install date, and a flag for extensions that declare
   `activationEvents: ["*"]` or `onStartupFinished` (they run in every window) and for extensions
   installed from a `.vsix` file rather than a marketplace.
 - Folders that look like a package but have no readable metadata are listed, not skipped.
