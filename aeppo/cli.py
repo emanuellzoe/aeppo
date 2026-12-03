@@ -98,7 +98,15 @@ def main(argv=None):
     check_parser.add_argument("--format", choices=["text", "json", "html"], default="text", help="html writes a self-contained page with a colour-coded file tree and highlighted lines")
     check_parser.add_argument("--output", type=Path, metavar="FILE", help="write the report to FILE instead of standard output")
     check_parser.add_argument("--no-osv", action="store_true", help="do not look up dependencies in OSV.dev (no network use besides the clone)")
+    inventory_parser = subparsers.add_parser("inventory", help="list globally installed npm/pnpm packages, pipx apps and editor extensions, and check their versions in OSV.dev")
+    inventory_parser.add_argument("--format", choices=["text", "json"], default="text")
+    inventory_parser.add_argument("--output", type=Path, metavar="FILE", help="write the report to FILE instead of standard output")
+    inventory_parser.add_argument("--details", action="store_true", help="list every advisory and the package that has it")
+    inventory_parser.add_argument("--offline", action="store_true", help="only list what is installed; no OSV.dev or marketplace lookups")
     args = parser.parse_args(argv)
+    if args.command == "inventory":
+        from aeppo import inventory
+        return inventory.run(output_format=args.format, output=args.output, offline=args.offline, show_details=args.details)
     if args.command == "check":
         from aeppo import check
         return check.run(args.target, ref=args.ref, use_osv=not args.no_osv, output_format=args.format, output=args.output)

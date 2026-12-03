@@ -87,6 +87,8 @@ RULES = {
     "OBF001": Rule("Large encoded blob (base64 or hex) in source code.", "low", "medium", "obfuscation", "Decode the blob and check what it contains; payloads are often hidden this way."),
     "OBF002": Rule("Minified or packed code in a source file.", "medium", "medium", "obfuscation", "Read the unminified source, or format the file and review it before running it."),
     "SRC002": Rule("Identifier mixes Latin letters with lookalike Cyrillic or Greek letters (homoglyph).", "medium", "medium", "obfuscation", "Replace the lookalike letters; a homoglyph name can shadow a trusted function or package."),
+    "EXT001": Rule("Installed editor extension is on the marketplace's list of malicious extensions.", "high", "high", "malware", "Uninstall it now, then rotate the credentials and tokens this machine holds; Microsoft removes and flags extensions it has confirmed as malicious."),
+    "EXT002": Rule("Editor extension was installed from a .vsix file instead of the marketplace.", "medium", "medium", "supply-chain", "Check where the .vsix came from; sideloaded extensions skip the marketplace's malware scanning and do not update automatically."),
     "SRC001": Rule("Bidirectional Unicode control character can make code render differently from how it runs (Trojan Source).", "high", "medium", "obfuscation", "Remove the control character, or confirm it only appears inside an intended string literal."),
 }
 

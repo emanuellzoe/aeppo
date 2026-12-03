@@ -1,0 +1,414 @@
+"""aeppo inventory: what is installed on this machine, checked against OSV.dev.
+
+Only metadata files are read: package.json and npm's hidden lockfile, pnpm-lock.yaml, Python
+``*.dist-info/METADATA`` and editor ``extensions.json``. No installed tool is ever run, because
+running a tool is exactly what a compromised one wants.
+"""
+import json
+import os
+import re
+import sys
+import urllib.request
+from collections import namedtuple
+from pathlib import Path
+
+from aeppo import lockfiles, osv, rules_vulns
+from aeppo.findings import SEVERITY_ORDER, make_finding
+
+Source = namedtuple("Source", "kind label root")
+# One installed tool (an npm global package, a pipx app, an editor extension) and its packages.
+Tool = namedtuple("Tool", "source name version location packages extra")
+
+MARKETPLACE_CONTROL_URL = "https://main.vscode-cdn.net/extensions/marketplace.json"
+_MAX_METADATA_BYTES = 256 * 1024
+_EDITORS = ((".vscode", "VS Code"), (".vscode-insiders", "VS Code Insiders"), (".vscode-oss", "VSCodium"), (".cursor", "Cursor"), (".windsurf", "Windsurf"), (".kiro", "Kiro"))
+_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "extensions": "editor extensions"}
+
+
+def _existing(paths):
+    seen = []
+    for path in paths:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if path.is_dir() and resolved not in [item.resolve() for item in seen]:
+            seen.append(path)
+    return seen
+
+
+def discover(home=None, env=None, system_paths=True):
+    """Return the Sources that exist on this machine, from well-known paths and environment variables.
+
+    ``system_paths=False`` leaves out prefixes outside the home directory (Homebrew, /usr).
+    """
+    home = Path(home) if home else Path.home()
+    env = os.environ if env is None else env
+    sources = []
+
+    npm = []
+    if env.get("NPM_CONFIG_PREFIX"):
+        prefix = Path(env["NPM_CONFIG_PREFIX"])
+        npm += [prefix / "lib" / "node_modules", prefix / "node_modules"]
+    if system_paths:
+        npm += [Path("/opt/homebrew/lib/node_modules"), Path("/usr/local/lib/node_modules"), Path("/usr/lib/node_modules")]
+    npm.append(home / ".npm-global" / "lib" / "node_modules")
+    for pattern in (".nvm/versions/node/*/lib/node_modules", ".volta/tools/image/node/*/lib/node_modules",
+                    "Library/Application Support/fnm/node-versions/*/installation/lib/node_modules",
+                    ".local/share/fnm/node-versions/*/installation/lib/node_modules"):
+        npm += sorted(home.glob(pattern))
+    if env.get("APPDATA"):
+        npm.append(Path(env["APPDATA"]) / "npm" / "node_modules")
+    sources += [Source("npm", "npm global", root) for root in _existing(npm)]
+
+    pnpm = [Path(env["PNPM_HOME"]) / "global"] if env.get("PNPM_HOME") else []
+    pnpm += [home / "Library" / "pnpm" / "global", home / ".local" / "share" / "pnpm" / "global"]
+    if env.get("LOCALAPPDATA"):
+        pnpm.append(Path(env["LOCALAPPDATA"]) / "pnpm" / "global")
+    sources += [Source("pnpm", "pnpm global", root) for root in _existing(pnpm)]
+
+    pipx = [Path(env["PIPX_HOME"]) / "venvs"] if env.get("PIPX_HOME") else []
+    pipx += [home / ".local" / "pipx" / "venvs", home / ".local" / "share" / "pipx" / "venvs", home / "Library" / "Application Support" / "pipx" / "venvs", home / "pipx" / "venvs"]
+    sources += [Source("pipx", "pipx", root) for root in _existing(pipx)]
+
+    for directory, label in _EDITORS:
+        sources += [Source("extensions", label + " extensions", root) for root in _existing([home / directory / "extensions"])]
+    return sources
+
+
+def _read_json(path):
+    try:
+        if path.stat().st_size > rules_vulns.MAX_LOCKFILE_SIZE:
+            return None
+        return json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+
+
+_MAX_NESTED_PACKAGES = 20000
+
+
+def _nested_npm_packages(package_dir):
+    """Read package.json of every package installed under ``package_dir/node_modules``, at any depth.
+
+    Global installs have no lockfile, so the installed tree is the record. Symlinked folders are
+    followed once (loops are cut by their resolved path) and the walk stops at a fixed count.
+    """
+    packages = []
+    seen = set()
+    pending = [package_dir / "node_modules"]
+    while pending and len(packages) < _MAX_NESTED_PACKAGES:
+        modules = pending.pop()
+        try:
+            resolved = modules.resolve()
+            if resolved in seen or not modules.is_dir():
+                continue
+            seen.add(resolved)
+            children = sorted(modules.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            name = child.name
+            if name.startswith("."):
+                continue
+            candidates = sorted(child.iterdir()) if name.startswith("@") and child.is_dir() else [child]
+            for directory in candidates:
+                data = _read_json(directory / "package.json")
+                if isinstance(data, dict) and isinstance(data.get("name"), str) and isinstance(data.get("version"), str) and lockfiles._EXACT_VERSION.match(data["version"]):
+                    packages.append(lockfiles.Package("npm", data["name"], data["version"], 1))
+                pending.append(directory / "node_modules")
+    return packages
+
+
+def _npm_tools(root):
+    tools = []
+    for manifest in sorted(list(root.glob("*/package.json")) + list(root.glob("@*/*/package.json"))):
+        data = _read_json(manifest)
+        if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not isinstance(data.get("version"), str):
+            continue
+        packages = [lockfiles.Package("npm", data["name"], data["version"], 1)] + _nested_npm_packages(manifest.parent)
+        tools.append(Tool("npm", data["name"], data["version"], manifest.parent, packages, {}))
+    return tools
+
+
+def _pnpm_tools(root):
+    tools = []
+    for lockfile in sorted(list(root.glob("*/pnpm-lock.yaml")) + list(root.glob("*/*/pnpm-lock.yaml"))):
+        try:
+            packages = lockfiles.parse("pnpm-lock.yaml", lockfile.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        manifest = _read_json(lockfile.parent / "package.json") or {}
+        names = sorted((manifest.get("dependencies") or {}).keys()) if isinstance(manifest.get("dependencies"), dict) else []
+        # pnpm keeps one folder (and lockfile) per global install; it can hold several packages.
+        name = ", ".join(names) or lockfile.parent.name
+        version = next((package.version for package in packages if names and package.name == names[0]), "")
+        tools.append(Tool("pnpm", name, version, lockfile.parent, packages, {}))
+    return tools
+
+
+_METADATA_FIELD = re.compile(r"^(Name|Version):\s*(.+?)\s*$", re.MULTILINE)
+
+
+def _dist_info(directory):
+    try:
+        with open(str(directory / "METADATA"), "rb") as handle:
+            text = handle.read(_MAX_METADATA_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return None
+    header = text.split("\n\n", 1)[0]
+    fields = dict(_METADATA_FIELD.findall(header))
+    if "Name" in fields and "Version" in fields:
+        return re.sub(r"[-_.]+", "-", fields["Name"]).lower(), fields["Version"]
+    return None
+
+
+def _pipx_tools(root):
+    tools = []
+    for venv in sorted(path for path in root.iterdir() if path.is_dir()):
+        packages = []
+        for directory in sorted(list(venv.glob("lib/python*/site-packages/*.dist-info")) + list(venv.glob("Lib/site-packages/*.dist-info"))):
+            found = _dist_info(directory)
+            if found:
+                packages.append(lockfiles.Package("PyPI", found[0], found[1], 1))
+        main = re.sub(r"[-_.]+", "-", venv.name).lower()
+        version = next((package.version for package in packages if package.name == main), "")
+        tools.append(Tool("pipx", venv.name, version, venv, packages, {}))
+    return tools
+
+
+def _extension_tools(root):
+    obsolete = _read_json(root / ".obsolete")
+    obsolete = set(obsolete) if isinstance(obsolete, dict) else set()
+    listed = _read_json(root / "extensions.json")
+    tools = []
+    if isinstance(listed, list):
+        for entry in listed:
+            if not isinstance(entry, dict):
+                continue
+            identifier = (entry.get("identifier") or {}).get("id") if isinstance(entry.get("identifier"), dict) else None
+            folder = entry.get("relativeLocation") or ""
+            if not isinstance(identifier, str) or folder in obsolete:
+                continue
+            metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+            tools.append(Tool("extensions", identifier.lower(), str(entry.get("version") or ""), root / folder, [], {"source": metadata.get("source")}))
+        return tools
+    for manifest in sorted(root.glob("*/package.json")):
+        if manifest.parent.name in obsolete:
+            continue
+        data = _read_json(manifest)
+        if isinstance(data, dict) and isinstance(data.get("publisher"), str) and isinstance(data.get("name"), str):
+            tools.append(Tool("extensions", "{}.{}".format(data["publisher"], data["name"]).lower(), str(data.get("version") or ""), manifest.parent, [], {"source": None}))
+    return tools
+
+
+_READERS = {"npm": _npm_tools, "pnpm": _pnpm_tools, "pipx": _pipx_tools, "extensions": _extension_tools}
+
+
+def collect(sources, errors=None):
+    """Return [(Source, [Tool])] for every source."""
+    inventory = []
+    for source in sources:
+        try:
+            tools = _READERS[source.kind](source.root)
+        except OSError as error:
+            if errors is not None:
+                errors.append("{}: {}".format(display(source.root), error.strerror or error))
+            tools = []
+        inventory.append((source, tools))
+    return inventory
+
+
+def display(path, home=None):
+    """Show paths under the home directory as ``~/...`` so a shared report does not carry the user name."""
+    home = str(Path(home) if home else Path.home())
+    text = str(path)
+    return "~" + text[len(home):] if text == home or text.startswith(home + os.sep) else text
+
+
+def fetch_malicious_extensions(fetch=None):
+    """Return the lower-cased IDs Microsoft lists as malicious in the VS Code marketplace control file."""
+    if fetch is None:
+        def fetch(url):
+            request = urllib.request.Request(url, headers={"User-Agent": "aeppo"})
+            with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 (fixed https URL)
+                return json.loads(response.read(8 * 1024 * 1024).decode("utf-8"))
+    data = fetch(MARKETPLACE_CONTROL_URL)
+    malicious = data.get("malicious") if isinstance(data, dict) else None
+    if not isinstance(malicious, list):
+        raise ValueError("unexpected marketplace control file")
+    return {item.lower() for item in malicious if isinstance(item, str)}
+
+
+def tool_label(source, tool, home=None):
+    """Name a tool and where it is installed: the same tool can be installed in several places."""
+    kind = _KINDS[source.kind] if source.kind != "extensions" else source.label
+    return "{} {} ({})".format(kind, tool.name, display(tool.location, home))
+
+
+_HOMEBREW_PREFIXES = ("/opt/homebrew/", "/usr/local/", "/home/linuxbrew/.linuxbrew/")
+
+
+def upgrade_command(source, tool):
+    """The command that upgrades ``tool`` where it is installed."""
+    name = tool.name.split(", ")[0]
+    # npm and corepack in Homebrew's prefix ship with Homebrew's node formula.
+    if source.kind == "npm" and name in {"npm", "corepack"} and str(source.root).startswith(_HOMEBREW_PREFIXES):
+        return "brew upgrade node"
+    return _UPGRADE[source.kind].format(name)
+
+
+_UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}"}
+
+
+def tool_rows(inventory, found, home=None):
+    """Group findings by installed tool: [(level, source, tool, findings)], worst first."""
+    by_label = {}
+    for finding in found:
+        by_label.setdefault(finding.path, []).append(finding)
+    rows = []
+    for source, tools in inventory:
+        for tool in tools:
+            items = by_label.get(tool_label(source, tool, home), []) + by_label.get(display(tool.location, home), [])
+            if items:
+                rows.append((verdict(items), source, tool, items))
+    rank = {"danger": 0, "review": 1, "clear": 2}
+    return sorted(rows, key=lambda row: (rank[row[0]], -sum(item.severity == "high" for item in row[3]), row[2].name))
+
+
+def _counts(items):
+    order = ("high", "medium", "low")
+    counts = [(level, sum(1 for item in items if item.severity == level)) for level in order]
+    return ", ".join("{} {}".format(count, level) for level, count in counts if count)
+
+
+def findings(inventory, results=None, malicious=None, details=None, home=None):
+    """Return findings for vulnerable or malicious packages and risky editor extensions."""
+    found = []
+    entries = []
+    for source, tools in inventory:
+        for tool in tools:
+            label = tool_label(source, tool, home)
+            entries.extend((label, None, package) for package in tool.packages)
+            if source.kind != "extensions":
+                continue
+            location = display(tool.location, home)
+            if malicious is not None and tool.name in malicious:
+                finding = make_finding(location, 1, "EXT001", "{} {} is on the marketplace's list of malicious extensions.".format(tool.name, tool.version))
+                found.append(finding)
+            elif tool.extra.get("source") == "vsix":
+                found.append(make_finding(location, 1, "EXT002", "{} {} was installed from a .vsix file, not from the marketplace.".format(tool.name, tool.version)))
+    if results is not None:
+        # One tool can list the same package version twice (top level and lockfile); report it once.
+        unique = list({(label, package.ecosystem, package.name, package.version): (label, target, package) for label, target, package in entries}.values())
+        found.extend(finding for finding, _target in rules_vulns.findings_for(unique, results, details))
+    return found
+
+
+def packages_of(inventory):
+    return {(package.ecosystem, package.name, package.version) for _source, tools in inventory for tool in tools for package in tool.packages}
+
+
+def verdict(found):
+    if any(finding.rule_id in {"MAL001", "EXT001"} for finding in found):
+        return "danger"
+    if any(SEVERITY_ORDER.get(finding.severity, 1) >= SEVERITY_ORDER["medium"] for finding in found):
+        return "review"
+    return "clear"
+
+
+_VERDICT_TEXT = {
+    "danger": "DANGER: a malicious package or extension is installed. Remove it and treat this machine's credentials as exposed.",
+    "review": "REVIEW: installed tools have known vulnerabilities or came from outside the marketplace; upgrade or check them.",
+    "clear": "NO KNOWN ISSUES in the installed versions that were checked (this is not a guarantee of safety).",
+}
+_EXIT = {"danger": 3, "review": 1, "clear": 0}
+
+
+def _text_report(inventory, found, details, level, checked, home, show_details=False):
+    lines = ["aeppo inventory", "", "Installed:"]
+    for source, tools in inventory:
+        package_count = len({(p.ecosystem, p.name, p.version) for tool in tools for p in tool.packages})
+        extra = ", {} package version(s)".format(package_count) if source.kind != "extensions" else ""
+        lines.append("  {} ({}): {} installed{}".format(source.label, display(source.root, home), len(tools), extra))
+    if not inventory:
+        lines.append("  No global npm/pnpm packages, pipx apps or editor extensions were found in the usual places.")
+    lines += ["", _VERDICT_TEXT[level]]
+    if not checked:
+        lines.append("(offline: versions were not looked up)")
+    rows = tool_rows(inventory, found, home)
+    if rows:
+        lines += ["", "Tools with known issues, worst first:"]
+        marks = {"danger": "DANGER", "review": "REVIEW", "clear": "low"}
+        for row_level, source, tool, items in rows:
+            packages = {item.message.split(" (")[0] for item in items if item.rule_id == "VULN001"}
+            what = "{} advisory(ies) in {} package version(s)".format(len(items), len(packages)) if packages else items[0].message
+            lines.append("  [{}] {} {} ({}): {} ({})".format(marks[row_level], tool.name, tool.version or "?", source.label, what, _counts(items)))
+            lines.append("      in " + display(tool.location, home))
+            if any(item.rule_id in {"EXT001", "EXT002"} for item in items):
+                lines.append("      -> " + items[0].recommendation)
+            elif source.kind in _UPGRADE:
+                lines.append("      -> {}  (then run aeppo inventory again)".format(upgrade_command(source, tool)))
+    if show_details:
+        order = {"high": 0, "medium": 1, "low": 2}
+        lines += ["", "Every finding:"]
+        for finding in sorted(found, key=lambda item: (order.get(item.severity, 1), item.path, item.message)):
+            lines.append("  [{}|{}] {}: {}".format(finding.rule_id, finding.severity, finding.path, finding.message))
+        lines.extend(rules_vulns.summary(found, details))
+    elif found:
+        lines += ["", "Every advisory, with the package that has it: aeppo inventory --details"]
+    return "\n".join(lines)
+
+
+def _json_report(inventory, found, level, checked, home):
+    return json.dumps({
+        "verdict": level,
+        "checked_online": checked,
+        "sources": [{
+            "kind": source.kind,
+            "label": source.label,
+            "location": display(source.root, home),
+            "installed": [{"name": tool.name, "version": tool.version, "packages": len(tool.packages)} for tool in tools],
+        } for source, tools in inventory],
+        "findings": [{"rule_id": item.rule_id, "severity": item.severity, "where": item.path, "message": item.message, "recommendation": item.recommendation} for item in found],
+    }, indent=2)
+
+
+def run(output_format="text", output=None, offline=False, show_details=False, home=None, env=None, system_paths=True, client=None, fetch_marketplace=None):
+    """Run the inventory and print or write the report; return the exit code (3, 1, 0, or 2 on error)."""
+    errors = []
+    inventory = collect(discover(home, env, system_paths), errors)
+    for message in errors:
+        print("aeppo: warning: skipped {}".format(message), file=sys.stderr)
+    details = {}
+    results = malicious = None
+    if not offline:
+        packages = packages_of(inventory)
+        client = client or osv.Client(cache_dir=osv.default_cache_dir())
+        try:
+            results = client.query(packages) if packages else {}
+        except osv.OSVError as error:
+            print("aeppo: error: could not check versions with OSV.dev: {}".format(error), file=sys.stderr)
+            return 2
+        print("aeppo: checked {} package version(s) against OSV.dev".format(len(packages)), file=sys.stderr)
+        if any(source.kind == "extensions" for source, _tools in inventory):
+            try:
+                malicious = fetch_malicious_extensions(fetch_marketplace)
+            except (OSError, ValueError) as error:
+                print("aeppo: warning: could not read the marketplace's malicious-extension list: {}".format(error), file=sys.stderr)
+    found = findings(inventory, results, malicious, details, home)
+    level = verdict(found)
+    if output_format == "json":
+        report = _json_report(inventory, found, level, not offline, home)
+    else:
+        report = _text_report(inventory, found, details, level, not offline, home, show_details)
+    if output:
+        try:
+            Path(output).write_text(report + "\n", encoding="utf-8")
+        except OSError as error:
+            print("aeppo: cannot write {}: {}".format(output, error.strerror or error), file=sys.stderr)
+            return 2
+        print("aeppo: wrote the inventory to {} (verdict: {})".format(output, level), file=sys.stderr)
+    else:
+        print(report)
+    return _EXIT[level]

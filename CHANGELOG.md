@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory` lists global npm and pnpm packages, pipx apps and VS Code/Cursor/VSCodium/Windsurf/Kiro extensions from their metadata files (no installed tool is run), checks every package version they contain in OSV.dev, and compares extensions with Microsoft's list of malicious extensions (`EXT001`) and flags extensions installed from a `.vsix` file (`EXT002`). One line per tool with the command that upgrades it; `--details` lists every advisory; `--offline` makes no lookups.
+
 ## 0.13.0 (2026-11-29)
 
 - New rules for content a reviewer cannot read: `BIN001` (committed ELF, Mach-O or PE executables and shared libraries, found by their header bytes whatever their size), `OBF001` (large base64 or hex blobs in source, `high` when the file also decodes and runs code), `OBF002` (minified or packed source lines) and `SRC002` (words mixing Latin letters with lookalike Cyrillic or Greek letters). In `aeppo check`, a binary outside tests and examples makes the verdict `REVIEW`.
