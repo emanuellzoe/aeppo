@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.15.0 (2026-12-06)
 
 - `aeppo inventory --projects DIR` also checks the lockfiles of every project folder in `DIR` and shows, per project, the packages to upgrade and the version that fixes them.
 - `aeppo inventory` also lists crates installed with `cargo install` (from `.crates2.json`) and looks up crates.io releases in OSV.dev.
