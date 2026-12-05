@@ -42,6 +42,11 @@ class FakeHome:
         site = home / "Library" / "Application Support" / "pipx" / "venvs" / "demo-tool" / "lib" / "python3.12" / "site-packages"
         write(site / "demo_tool-0.5.0.dist-info" / "METADATA", "Metadata-Version: 2.1\nName: demo_tool\nVersion: 0.5.0\n\nName: not-a-header\n")
         write(site / "requests-2.0.0.dist-info" / "METADATA", "Metadata-Version: 2.1\nName: requests\nVersion: 2.0.0\n")
+        write(home / ".cargo" / ".crates2.json", json.dumps({"installs": {
+            "demo-grep 1.2.0 (registry+https://github.com/rust-lang/crates.io-index)": {"bins": ["demo-grep"]},
+            "sparse-tool 0.3.0 (sparse+https://index.crates.io/)": {"bins": ["sparse-tool"]},
+            "local-tool 0.1.0 (path+file:///work/local-tool)": {"bins": ["local-tool"]},
+        }}))
         extensions = home / ".vscode" / "extensions"
         write(extensions / "extensions.json", json.dumps([
             {"identifier": {"id": "good.theme"}, "version": "1.0.0", "relativeLocation": "good.theme-1.0.0", "metadata": {"source": "gallery"}},
@@ -71,13 +76,17 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(found[("npm", "demo-cli", "1.0.0")], [("@scope/util", "0.1.0"), ("deep", "2.0.0"), ("demo-cli", "1.0.0"), ("left-pad", "1.3.0")])
         self.assertEqual(found[("pnpm", "demo-deploy", "2.0.0")], [("demo-deploy", "2.0.0"), ("undici", "5.28.4")])
         self.assertEqual(found[("pipx", "demo-tool", "0.5.0")], [("demo-tool", "0.5.0"), ("requests", "2.0.0")])
+        self.assertEqual(found[("cargo", "demo-grep", "1.2.0")], [("demo-grep", "1.2.0")])
+        self.assertEqual(found[("cargo", "sparse-tool", "0.3.0")], [("sparse-tool", "0.3.0")])
+        self.assertEqual(found[("cargo", "local-tool", "0.1.0")], [])  # not a crates.io release
         extensions = sorted((name, version) for kind, name, version in found if kind == "extensions")
         self.assertEqual(extensions, [("bad.stealer", "9.9.9"), ("good.theme", "1.0.0"), ("side.loaded", "0.0.1")])
 
     def test_findings_and_verdict(self):
-        fake = FakeOSV({("npm", "undici", "5.28.4"): ["GHSA-aaaa-bbbb-cccc"], ("PyPI", "requests", "2.0.0"): ["PYSEC-2026-1"]},
+        fake = FakeOSV({("npm", "undici", "5.28.4"): ["GHSA-aaaa-bbbb-cccc"], ("crates.io", "demo-grep", "1.2.0"): ["RUSTSEC-2026-0001"], ("PyPI", "requests", "2.0.0"): ["PYSEC-2026-1"]},
                        {"GHSA-aaaa-bbbb-cccc": record("GHSA-aaaa-bbbb-cccc", "undici", database_specific={"severity": "HIGH"}),
-                        "PYSEC-2026-1": record("PYSEC-2026-1", "requests", "PyPI")})
+                        "PYSEC-2026-1": record("PYSEC-2026-1", "requests", "PyPI"),
+                        "RUSTSEC-2026-0001": record("RUSTSEC-2026-0001", "demo-grep", "crates.io")})
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = inventory.run(home=self.home, env={}, system_paths=False, client=osv.Client(fetch=fake), fetch_marketplace=lambda url: {"malicious": ["Bad.Stealer"]})
@@ -88,6 +97,7 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("[REVIEW] side.loaded 0.0.1 (VS Code extensions)", text)
         self.assertIn("-> pnpm add -g demo-deploy@latest", text)
         self.assertIn("-> pipx upgrade demo-tool", text)
+        self.assertIn("-> cargo install --locked demo-grep", text)
         self.assertNotIn(str(self.home), text)  # paths under home are shown as ~
         self.assertIn("~/Library/pnpm/global/v11/abc123", text)
 
@@ -107,7 +117,7 @@ class InventoryTests(unittest.TestCase):
             inventory.run(output_format="json", offline=True, home=self.home, env={})
         data = json.loads(out.getvalue())
         self.assertEqual(data["verdict"], "review")
-        self.assertEqual({source["kind"] for source in data["sources"]}, {"npm", "pnpm", "pipx", "extensions"})
+        self.assertEqual({source["kind"] for source in data["sources"]}, {"npm", "pnpm", "pipx", "cargo", "extensions"})
 
     def test_homebrew_npm_upgrades_with_brew(self):
         source = inventory.Source("npm", "npm global", Path("/opt/homebrew/lib/node_modules"))

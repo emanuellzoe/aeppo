@@ -22,7 +22,7 @@ Tool = namedtuple("Tool", "source name version location packages extra")
 MARKETPLACE_CONTROL_URL = "https://main.vscode-cdn.net/extensions/marketplace.json"
 _MAX_METADATA_BYTES = 256 * 1024
 _EDITORS = ((".vscode", "VS Code"), (".vscode-insiders", "VS Code Insiders"), (".vscode-oss", "VSCodium"), (".cursor", "Cursor"), (".windsurf", "Windsurf"), (".kiro", "Kiro"))
-_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "extensions": "editor extensions"}
+_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "extensions": "editor extensions"}
 
 
 def _existing(paths):
@@ -70,6 +70,10 @@ def discover(home=None, env=None, system_paths=True):
     pipx = [Path(env["PIPX_HOME"]) / "venvs"] if env.get("PIPX_HOME") else []
     pipx += [home / ".local" / "pipx" / "venvs", home / ".local" / "share" / "pipx" / "venvs", home / "Library" / "Application Support" / "pipx" / "venvs", home / "pipx" / "venvs"]
     sources += [Source("pipx", "pipx", root) for root in _existing(pipx)]
+
+    cargo = [Path(env["CARGO_HOME"])] if env.get("CARGO_HOME") else []
+    cargo.append(home / ".cargo")
+    sources += [Source("cargo", "cargo install", root) for root in _existing(cargo) if (root / ".crates2.json").is_file()]
 
     for directory, label in _EDITORS:
         sources += [Source("extensions", label + " extensions", root) for root in _existing([home / directory / "extensions"])]
@@ -177,6 +181,31 @@ def _pipx_tools(root):
     return tools
 
 
+# "ripgrep 14.1.0 (registry+https://github.com/rust-lang/crates.io-index)"
+_CARGO_INSTALL = re.compile(r"^(\S+) (\S+) \((\w+)\+([^)]*)\)$")
+_CRATES_IO = {"https://github.com/rust-lang/crates.io-index", "https://index.crates.io/"}
+
+
+def _cargo_tools(root):
+    """Crates installed with ``cargo install``, from cargo's own record (``.crates2.json``).
+
+    Only crates.io releases are looked up; git and path installs are listed with their source.
+    cargo keeps no lockfile of an install, so dependencies cannot be checked.
+    """
+    data = _read_json(root / ".crates2.json")
+    installs = data.get("installs") if isinstance(data, dict) else None
+    tools = []
+    for key in sorted(installs or {}):
+        match = _CARGO_INSTALL.match(key)
+        if not match:
+            continue
+        name, version, kind, location = match.groups()
+        from_registry = kind in {"registry", "sparse"} and (location in _CRATES_IO or location.rstrip("/") + "/" in _CRATES_IO)
+        packages = [lockfiles.Package("crates.io", name, version, 1)] if from_registry else []
+        tools.append(Tool("cargo", name, version, root / "bin", packages, {"source": None if from_registry else "{}+{}".format(kind, location)}))
+    return tools
+
+
 def _extension_tools(root):
     obsolete = _read_json(root / ".obsolete")
     obsolete = set(obsolete) if isinstance(obsolete, dict) else set()
@@ -202,7 +231,7 @@ def _extension_tools(root):
     return tools
 
 
-_READERS = {"npm": _npm_tools, "pnpm": _pnpm_tools, "pipx": _pipx_tools, "extensions": _extension_tools}
+_READERS = {"npm": _npm_tools, "pnpm": _pnpm_tools, "pipx": _pipx_tools, "cargo": _cargo_tools, "extensions": _extension_tools}
 
 
 def collect(sources, errors=None):
@@ -258,7 +287,7 @@ def upgrade_command(source, tool):
     return _UPGRADE[source.kind].format(name)
 
 
-_UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}"}
+_UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}", "cargo": "cargo install --locked {}"}
 
 
 def tool_rows(inventory, found, home=None):
