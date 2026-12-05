@@ -119,6 +119,31 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(data["verdict"], "review")
         self.assertEqual({source["kind"] for source in data["sources"]}, {"npm", "pnpm", "pipx", "cargo", "extensions"})
 
+    def test_projects(self):
+        work = self.home / "work"
+        lock = {"lockfileVersion": 3, "packages": {"": {"name": "app-a"}, "node_modules/lodash": {"version": "4.17.15"}}}
+        write(work / "app-a" / "package-lock.json", json.dumps(lock))
+        write(work / "app-a" / "node_modules" / "x" / "package-lock.json", json.dumps(lock).replace("4.17.15", "1.0.0"))  # not read
+        write(work / "app-b" / "README.md", "no lockfile\n")
+        write(work / ".hidden" / "package-lock.json", json.dumps(lock))
+        fake = FakeOSV({("npm", "lodash", "4.17.15"): ["GHSA-aaaa-bbbb-cccc"]}, {"GHSA-aaaa-bbbb-cccc": record("GHSA-aaaa-bbbb-cccc", "lodash", database_specific={"severity": "HIGH"})})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = inventory.run(home=self.home, env={}, system_paths=False, projects=[work], client=osv.Client(fetch=fake), fetch_marketplace=lambda url: {"malicious": []})
+        text = out.getvalue()
+        self.assertEqual(code, 1)
+        self.assertIn("projects (~/work): 1 with lockfiles, 1 package version(s)", text)
+        self.assertIn("[REVIEW] app-a (project): 1 advisory(ies) in 1 package version(s) (1 high)", text)
+        self.assertIn("-> lodash 4.17.15 (1 high): upgrade to 9.9.9 or later", text)
+        self.assertNotIn("app-b", text)
+        # A folder with a lockfile at its top is one project.
+        tools = inventory._project_tools(work / "app-a")
+        self.assertEqual([(tool.name, len(tool.packages)) for tool in tools], [("app-a", 1)])
+
+    def test_projects_must_be_a_directory(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(inventory.run(home=self.home, env={}, system_paths=False, offline=True, projects=[self.home / "missing"]), 2)
+
     def test_homebrew_npm_upgrades_with_brew(self):
         source = inventory.Source("npm", "npm global", Path("/opt/homebrew/lib/node_modules"))
         tool = inventory.Tool("npm", "npm", "11.0.0", source.root / "npm", [], {})

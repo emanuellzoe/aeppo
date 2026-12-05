@@ -22,7 +22,7 @@ Tool = namedtuple("Tool", "source name version location packages extra")
 MARKETPLACE_CONTROL_URL = "https://main.vscode-cdn.net/extensions/marketplace.json"
 _MAX_METADATA_BYTES = 256 * 1024
 _EDITORS = ((".vscode", "VS Code"), (".vscode-insiders", "VS Code Insiders"), (".vscode-oss", "VSCodium"), (".cursor", "Cursor"), (".windsurf", "Windsurf"), (".kiro", "Kiro"))
-_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "extensions": "editor extensions"}
+_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "extensions": "editor extensions", "projects": "project"}
 
 
 def _existing(paths):
@@ -206,6 +206,31 @@ def _cargo_tools(root):
     return tools
 
 
+def _project_tools(root):
+    """One tool per project folder under ``root`` (or ``root`` itself when it has a lockfile at its top).
+
+    Packages come from every lockfile in the project, read as text; nothing is installed or run.
+    """
+    def lockfile_packages(directory):
+        packages = []
+        for path, _display, kind in rules_vulns.lockfile_paths(directory):
+            try:
+                if path.stat().st_size <= rules_vulns.MAX_LOCKFILE_SIZE:
+                    packages += lockfiles.parse(kind, path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+        return packages
+
+    if any(lockfiles.kind(path) for path in root.iterdir() if path.is_file()):
+        return [Tool("projects", root.name, "", root, lockfile_packages(root), {})]
+    tools = []
+    for project in sorted(path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")):
+        packages = lockfile_packages(project)
+        if packages:
+            tools.append(Tool("projects", project.name, "", project, packages, {}))
+    return tools
+
+
 def _extension_tools(root):
     obsolete = _read_json(root / ".obsolete")
     obsolete = set(obsolete) if isinstance(obsolete, dict) else set()
@@ -231,7 +256,7 @@ def _extension_tools(root):
     return tools
 
 
-_READERS = {"npm": _npm_tools, "pnpm": _pnpm_tools, "pipx": _pipx_tools, "cargo": _cargo_tools, "extensions": _extension_tools}
+_READERS = {"npm": _npm_tools, "pnpm": _pnpm_tools, "pipx": _pipx_tools, "cargo": _cargo_tools, "extensions": _extension_tools, "projects": _project_tools}
 
 
 def collect(sources, errors=None):
@@ -359,6 +384,9 @@ def _text_report(inventory, found, details, level, checked, home, show_details=F
     for source, tools in inventory:
         package_count = len({(p.ecosystem, p.name, p.version) for tool in tools for p in tool.packages})
         extra = ", {} package version(s)".format(package_count) if source.kind != "extensions" else ""
+        if source.kind == "projects":
+            lines.append("  projects ({}): {} with lockfiles{}".format(display(source.root, home), len(tools), extra))
+            continue
         lines.append("  {} ({}): {} installed{}".format(source.label, display(source.root, home), len(tools), extra))
     if not inventory:
         lines.append("  No global npm/pnpm packages, pipx apps or editor extensions were found in the usual places.")
@@ -372,9 +400,16 @@ def _text_report(inventory, found, details, level, checked, home, show_details=F
         for row_level, source, tool, items in rows:
             packages = {item.message.split(" (")[0] for item in items if item.rule_id == "VULN001"}
             what = "{} advisory(ies) in {} package version(s)".format(len(items), len(packages)) if packages else items[0].message
-            lines.append("  [{}] {} {} ({}): {} ({})".format(marks[row_level], tool.name, tool.version or "?", source.label, what, _counts(items)))
+            version = "" if source.kind == "projects" else " " + (tool.version or "?")
+            lines.append("  [{}] {}{} ({}): {} ({})".format(marks[row_level], tool.name, version, source.label, what, _counts(items)))
             lines.append("      in " + display(tool.location, home))
-            if any(item.rule_id in {"EXT001", "EXT002"} for item in items):
+            if source.kind == "projects":
+                package_rows = rules_vulns.package_rows(items, details)
+                for row in package_rows[:5]:
+                    lines.append("      -> {} {} ({}): {}".format(row["name"], row["version"], row["counts"], row["action"]))
+                if len(package_rows) > 5:
+                    lines.append("      -> and {} more package version(s); see --details".format(len(package_rows) - 5))
+            elif any(item.rule_id in {"EXT001", "EXT002"} for item in items):
                 lines.append("      -> " + items[0].recommendation)
             elif source.kind in _UPGRADE:
                 lines.append("      -> {}  (then run aeppo inventory again)".format(upgrade_command(source, tool)))
@@ -403,10 +438,16 @@ def _json_report(inventory, found, level, checked, home):
     }, indent=2)
 
 
-def run(output_format="text", output=None, offline=False, show_details=False, home=None, env=None, system_paths=True, client=None, fetch_marketplace=None):
+def run(output_format="text", output=None, offline=False, show_details=False, projects=(), home=None, env=None, system_paths=True, client=None, fetch_marketplace=None):
     """Run the inventory and print or write the report; return the exit code (3, 1, 0, or 2 on error)."""
     errors = []
-    inventory = collect(discover(home, env, system_paths), errors)
+    sources = discover(home, env, system_paths)
+    for directory in projects:
+        if not Path(directory).is_dir():
+            print("aeppo: error: {} is not a directory".format(directory), file=sys.stderr)
+            return 2
+        sources.append(Source("projects", "project", Path(os.path.abspath(str(directory)))))
+    inventory = collect(sources, errors)
     for message in errors:
         print("aeppo: warning: skipped {}".format(message), file=sys.stderr)
     details = {}
