@@ -171,7 +171,7 @@ The page is safe to open even when the repository is hostile: every value from t
 ## Checking what is already installed
 
 ```sh
-aeppo inventory              # global npm/pnpm packages, pipx apps and editor extensions
+aeppo inventory              # global npm/pnpm packages, pipx apps, cargo crates and editor extensions
 aeppo inventory --details    # every advisory and the package that has it
 aeppo inventory --offline    # only list what is installed; no lookups
 aeppo inventory --format json --output inventory.json
@@ -184,9 +184,10 @@ aeppo inventory --format json --output inventory.json
 | npm global packages | `package.json` of each package and of every package under its `node_modules`, in the npm prefix (`NPM_CONFIG_PREFIX`, Homebrew, `/usr/local`, nvm, Volta, fnm) |
 | pnpm global packages | `pnpm-lock.yaml` of each global install (`PNPM_HOME`) |
 | pipx apps | `*.dist-info/METADATA` in each pipx virtual environment (`PIPX_HOME`) |
+| `cargo install` crates | cargo's own record, `.crates2.json` (`CARGO_HOME`); only crates.io releases are looked up, and cargo keeps no record of their dependencies |
 | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
 
-The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (`npm install -g NAME@latest`, `pnpm add -g NAME@latest`, `pipx upgrade NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
+The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (`npm install -g NAME@latest`, `pnpm add -g NAME@latest`, `pipx upgrade NAME`, `cargo install --locked NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
 
 Only package names, ecosystems and versions are sent to OSV.dev. Editor extensions are compared with the list of malicious extensions that Microsoft publishes for VS Code (`https://main.vscode-cdn.net/extensions/marketplace.json`, downloaded without sending anything about this machine). `--offline` does neither.
 

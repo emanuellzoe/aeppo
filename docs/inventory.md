@@ -1,6 +1,6 @@
 # Design: `aeppo inventory`
 
-Status: step 1 (npm, pnpm, pipx and editor extensions) is implemented; cargo, Homebrew formulae and `--projects` are planned. See the README for usage.
+Status: npm, pnpm, pipx, cargo and editor extensions are implemented; Homebrew formulae and `--projects` are planned. See the README for usage.
 
 ## Why
 
