@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.18.0 (2026-12-06)
 
 - `aeppo inventory --format html` writes a visual report: verdict, a card per source, each tool with issues (location, upgrade command, vulnerable packages linked to OSV.dev) and everything installed. No JavaScript, strict CSP, paths under home shown as `~`.
 
