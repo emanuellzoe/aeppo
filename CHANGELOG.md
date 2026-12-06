@@ -2,6 +2,11 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory` lists Homebrew formulae and casks from their `INSTALL_RECEIPT.json` (`brew` is not run) and notes, at low severity, those installed from a third-party tap or a local formula file (`BREW001`). OSV.dev has no Homebrew ecosystem, so their versions are not looked up.
+- Fixed: `aeppo inventory --format html` failed when the verdict was `NO KNOWN ISSUES`.
+
 ## 0.18.0 (2026-12-06)
 
 - `aeppo inventory --format html` writes a visual report: verdict, a card per source, each tool with issues (location, upgrade command, vulnerable packages linked to OSV.dev) and everything installed. No JavaScript, strict CSP, paths under home shown as `~`.

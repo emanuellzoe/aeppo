@@ -1,6 +1,6 @@
 # Design: `aeppo inventory`
 
-Status: npm, pnpm, pipx, cargo, editor extensions and `--projects` are implemented; Homebrew formulae are planned. See the README for usage.
+Status: npm, pnpm, pipx, cargo, Homebrew, editor extensions and `--projects` are implemented. See the README for usage.
 
 ## Why
 
@@ -19,7 +19,7 @@ Metadata files only. aeppo never runs an installed tool (`npm ls`, `pip list`, `
 | npm and pnpm global packages | `package.json` of each package in the global `node_modules` | npm |
 | pipx | `*.dist-info/METADATA` in each pipx venv | PyPI |
 | cargo | `~/.cargo/.crates2.json` | crates.io |
-| Homebrew | `Cellar/<formula>/<version>/` directory names | none (listed only) |
+| Homebrew formulae and casks | `INSTALL_RECEIPT.json` in `Cellar/<formula>/<version>/` and `Caskroom/<cask>/.metadata/` | none (listed; the tap is checked) |
 | VS Code, Cursor, VSCodium extensions | `package.json` of each folder in `~/.vscode/extensions` and equivalents | none (see below) |
 | Projects in a folder (`--projects DIR`) | Lockfiles, with the existing `aeppo.lockfiles` parsers | per lockfile |
 
