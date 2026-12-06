@@ -147,7 +147,18 @@ def _npm_tools(root):
 
 def _pnpm_tools(root):
     tools = []
-    for lockfile in sorted(list(root.glob("*/pnpm-lock.yaml")) + list(root.glob("*/*/pnpm-lock.yaml"))):
+    seen = set()
+    lockfiles_found = list(root.glob("*/pnpm-lock.yaml")) + list(root.glob("*/*/pnpm-lock.yaml"))
+    # pnpm 11 links each install folder from a second, hash-named folder: read each folder once,
+    # preferring the real folder over the link to it.
+    for lockfile in sorted(lockfiles_found, key=lambda path: (path.parent.is_symlink(), str(path))):
+        try:
+            resolved = lockfile.parent.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
         try:
             packages = lockfiles.parse("pnpm-lock.yaml", lockfile.read_text(encoding="utf-8", errors="replace"))
         except OSError:
@@ -353,12 +364,22 @@ def tool_label(source, tool, home=None):
 _HOMEBREW_PREFIXES = ("/opt/homebrew/", "/usr/local/", "/home/linuxbrew/.linuxbrew/")
 
 
-def upgrade_command(source, tool):
+def _npm_prefix(root):
+    """The npm prefix a global node_modules folder belongs to: PREFIX/lib/node_modules, or PREFIX/node_modules on Windows."""
+    return root.parent.parent if root.parent.name == "lib" else root.parent
+
+
+def upgrade_command(source, tool, home=None):
     """The command that upgrades ``tool`` where it is installed."""
     name = tool.name.split(", ")[0]
-    # npm and corepack in Homebrew's prefix ship with Homebrew's node formula.
-    if source.kind == "npm" and name in {"npm", "corepack"} and str(source.root).startswith(_HOMEBREW_PREFIXES):
-        return "brew upgrade node"
+    if source.kind == "npm":
+        # npm and corepack in Homebrew's prefix ship with Homebrew's node formula.
+        if name in {"npm", "corepack"} and str(source.root).startswith(_HOMEBREW_PREFIXES):
+            return "brew upgrade node"
+        # Plain ``npm install -g`` installs into the prefix of whichever node is first on PATH, which
+        # is often not the one (nvm, Volta, Homebrew) that holds this copy; name the prefix.
+        prefix = display(_npm_prefix(source.root), home)
+        return "npm install -g --prefix {} {}@latest".format(prefix if " " not in prefix else '"{}"'.format(prefix), name)
     return _UPGRADE[source.kind].format(name)
 
 
@@ -468,7 +489,7 @@ def _text_report(inventory, found, details, level, checked, home, show_details=F
             elif any(item.rule_id in _NOTE_RULES for item in items):
                 lines.append("      -> " + items[0].recommendation)
             elif source.kind in _UPGRADE:
-                lines.append("      -> {}  (then run aeppo inventory again)".format(upgrade_command(source, tool)))
+                lines.append("      -> {}  (then run aeppo inventory again)".format(upgrade_command(source, tool, home)))
     if show_details:
         order = {"high": 0, "medium": 1, "low": 2}
         lines += ["", "Every finding:"]
@@ -527,7 +548,7 @@ def _html_report(inventory, found, details, level, checked, home):
             w=_e(worst), n=_e(tool.name + version), s=_e(source.label), c=_e(_counts(items)))
         body = ['<p class="muted mono">{}</p>'.format(_e(display(tool.location, home)))]
         if source.kind in _UPGRADE and not any(item.rule_id in _NOTE_RULES for item in items):
-            body.append('<p>Upgrade: <code class="cmd">{}</code> then check again.</p>'.format(_e(upgrade_command(source, tool))))
+            body.append('<p>Upgrade: <code class="cmd">{}</code> then check again.</p>'.format(_e(upgrade_command(source, tool, home))))
         for item in items:
             if item.rule_id in _NOTE_RULES:
                 body.append('<p><span class="badge b-{s}">{s}</span> <code>{r}</code> {m}</p><p class="muted">{c}</p>'.format(s=_e(item.severity), r=_e(item.rule_id), m=_e(item.message), c=_e(item.recommendation)))
