@@ -88,7 +88,35 @@ th{font-weight:600;color:var(--muted)}td a{color:inherit}
 .tablewrap{overflow-x:auto}
 ul.reasons{margin:8px 0 0;padding-left:18px}ul.reasons a{color:inherit}
 footer{margin-top:32px;font-size:13px;color:var(--muted)}
+.tool .fold::after{content:"show details"}.tool>details[open] .fold::after{content:"hide details"}.card .n{overflow-wrap:anywhere}
+.tool .body{padding:10px 14px}.tool .body p{margin:4px 0}.tool table{border-radius:6px}
+.cmd{display:inline-block;background:var(--code);border:1px solid var(--line);border-radius:6px;padding:3px 8px;overflow-wrap:anywhere}
+.installed{columns:2 320px;column-gap:24px;font-size:13px;margin:6px 0 0;padding:0;list-style:none}.installed li{break-inside:avoid;padding:1px 0}
 """
+
+
+def page(title, body):
+    """Wrap ``body`` in the report page: no JavaScript, and a CSP that allows only this stylesheet."""
+    csp = "default-src 'none'; style-src '{}'; img-src 'none'; form-action 'none'; base-uri 'none'".format(_style_hash())
+    return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">"
+            "<meta name=\"referrer\" content=\"no-referrer\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<title>{title}</title><style>{style}</style></head><body><main>{body}</main></body></html>\n").format(
+        csp=_e(csp), title=_e(title), style=_STYLE, body=body)
+
+
+def advisory_links(advisories, limit=8):
+    """OSV links for advisory IDs that look like IDs; anything else is shown as escaped text."""
+    labels = []
+    for detail in sorted(advisories, key=lambda detail: detail.advisory)[:limit]:
+        label = _e(detail.advisory)
+        if _SAFE_ADVISORY.match(detail.advisory):
+            label = '<a href="https://osv.dev/vulnerability/{0}" rel="noopener noreferrer">{0}</a>'.format(label)
+        labels.append(label)
+    if len(advisories) > limit:
+        labels.append("and {} more".format(len(advisories) - limit))
+    return ", ".join(labels)
 
 
 def _style_hash():
@@ -233,18 +261,10 @@ def _dependency_table(findings, details):
         return ""
     body = []
     for row in rows:
-        advisories = []
-        for detail in sorted(row["advisories"], key=lambda detail: detail.advisory)[:8]:
-            label = _e(detail.advisory)
-            if _SAFE_ADVISORY.match(detail.advisory):
-                label = '<a href="https://osv.dev/vulnerability/{0}" rel="noopener noreferrer">{0}</a>'.format(label)
-            advisories.append(label)
-        if len(row["advisories"]) > 8:
-            advisories.append("and {} more".format(len(row["advisories"]) - 8))
         action_class = "b-high" if row["malware"] else ("b-medium" if row["action"].startswith("no fixed") else "")
         body.append("<tr><td class=\"mono\">{} {}</td><td>{}</td><td>{}</td><td><span class=\"action {}\">{}</span></td><td class=\"mono\">{}</td><td>{}</td></tr>".format(
             _e(row["name"]), _e(row["version"]), _e(row["ecosystem"]), _e(row["counts"]), action_class, _e(row["action"]),
-            "<br>".join(_e(location) for location in row["locations"][:3]) + (" …" if len(row["locations"]) > 3 else ""), ", ".join(advisories)))
+            "<br>".join(_e(location) for location in row["locations"][:3]) + (" …" if len(row["locations"]) > 3 else ""), advisory_links(row["advisories"])))
     return ('<h2 id="deps">Vulnerable and malicious dependencies</h2><div class="tablewrap"><table><thead><tr><th>Package</th><th>Ecosystem</th>'
             '<th>Advisories</th><th>What to do</th><th>Where</th><th>IDs</th></tr></thead><tbody>{}</tbody></table></div>').format("".join(body))
 
@@ -324,10 +344,4 @@ def render(source, commit, findings, level, reasons, details, osv_status, sectio
                  "Install and run untrusted code in a disposable VM or container.</p>"
                  "<p>Lines flagged as possible credentials are hidden in this report.</p></footer>")
 
-    csp = "default-src 'none'; style-src '{}'; img-src 'none'; form-action 'none'; base-uri 'none'".format(_style_hash())
-    return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">"
-            "<meta name=\"referrer\" content=\"no-referrer\">"
-            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<title>{title}</title><style>{style}</style></head><body><main>{body}</main></body></html>\n").format(
-        csp=_e(csp), title=_e(title), style=_STYLE, body="".join(parts))
+    return page(title, "".join(parts))

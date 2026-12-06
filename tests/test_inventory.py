@@ -144,6 +144,22 @@ class InventoryTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(inventory.run(home=self.home, env={}, system_paths=False, offline=True, projects=[self.home / "missing"]), 2)
 
+    def test_html_report_is_inert_and_hides_the_home_path(self):
+        write(self.home / ".vscode" / "extensions" / "extensions.json", json.dumps([
+            {"identifier": {"id": "evil.<script>alert(1)</script>"}, "version": "1.0.0", "relativeLocation": "x", "metadata": {"source": "vsix"}}]))
+        fake = FakeOSV({("npm", "undici", "5.28.4"): ["GHSA-aaaa-bbbb-cccc"]}, {"GHSA-aaaa-bbbb-cccc": record("GHSA-aaaa-bbbb-cccc", "undici", database_specific={"severity": "HIGH"})})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = inventory.run(output_format="html", home=self.home, env={}, system_paths=False, client=osv.Client(fetch=fake), fetch_marketplace=lambda url: {"malicious": []})
+        page = out.getvalue()
+        self.assertEqual(code, 1)
+        self.assertNotIn("<script", page)
+        self.assertIn("&lt;script&gt;", page)
+        self.assertIn("default-src &#x27;none&#x27;", page)
+        self.assertNotIn(str(self.home), page)
+        self.assertIn('href="https://osv.dev/vulnerability/GHSA-aaaa-bbbb-cccc"', page)
+        self.assertIn("pnpm add -g demo-deploy@latest", page)
+
     def test_homebrew_npm_upgrades_with_brew(self):
         source = inventory.Source("npm", "npm global", Path("/opt/homebrew/lib/node_modules"))
         tool = inventory.Tool("npm", "npm", "11.0.0", source.root / "npm", [], {})

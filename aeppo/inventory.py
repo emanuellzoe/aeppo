@@ -4,6 +4,7 @@ Only metadata files are read: package.json and npm's hidden lockfile, pnpm-lock.
 ``*.dist-info/METADATA`` and editor ``extensions.json``. No installed tool is ever run, because
 running a tool is exactly what a compromised one wants.
 """
+import datetime
 import json
 import os
 import re
@@ -424,6 +425,86 @@ def _text_report(inventory, found, details, level, checked, home, show_details=F
     return "\n".join(lines)
 
 
+def _html_report(inventory, found, details, level, checked, home):
+    from aeppo import report_html
+    from aeppo.report_html import _e
+
+    rows = tool_rows(inventory, found, home)
+    parts = ['<header><h1>aeppo inventory</h1><div class="sub">{}</div></header>'.format(
+        _e("Checked {}{}".format(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "" if checked else " · offline, versions not looked up")))]
+    label = {"danger": "DANGER", "review": "REVIEW", "clear": "NO KNOWN ISSUES"}[level]
+    banner = ['<div class="banner {}"><strong>{}</strong>{}'.format(level, label, _e(_VERDICT_TEXT[level].split(": ", 1)[1]))]
+    if rows:
+        banner.append('<ul class="reasons">')
+        for index, (row_level, source, tool, items) in enumerate(rows[:10]):
+            if row_level == "clear":
+                continue
+            banner.append('<li><a href="#t{}">{}</a> <span class="muted">{} · <span class="mono">{}</span></span> {}</li>'.format(
+                index, _e(tool.name), _e(source.label), _e(display(tool.location, home)), _e(_counts(items))))
+        banner.append("</ul>")
+    banner.append("</div>")
+    parts.append("".join(banner))
+
+    parts.append('<h2>What was checked</h2><div class="cards">')
+    by_tool = {}
+    for _row_level, source, tool, items in rows:
+        by_tool[id(tool)] = items
+    for source, tools in inventory:
+        items = [item for tool in tools for item in by_tool.get(id(tool), [])]
+        worst = report_html._worst(items)
+        packages = len({(p.ecosystem, p.name, p.version) for tool in tools for p in tool.packages})
+        count = "{} {}".format(len(tools), "with lockfiles" if source.kind == "projects" else "installed")
+        if source.kind != "extensions":
+            count += " · {} package version(s)".format(packages)
+        status = "{} with issues ({})".format(sum(1 for tool in tools if id(tool) in by_tool), _counts(items)) if items else "no known issues"
+        parts.append('<div class="card s-{}"><h3>{}</h3><div class="n mono">{}</div><p>{}</p><p class="muted">{}</p></div>'.format(
+            worst or "none", _e(source.label), _e(display(source.root, home)), _e(count), _e(status)))
+    if not inventory:
+        parts.append('<p class="muted">No global npm/pnpm packages, pipx apps, cargo crates or editor extensions were found in the usual places.</p>')
+    parts.append("</div>")
+
+    if rows:
+        parts.append("<h2>Tools with known issues</h2>")
+    for index, (row_level, source, tool, items) in enumerate(rows):
+        worst = report_html._worst(items)
+        version = "" if source.kind == "projects" else " " + (tool.version or "?")
+        head = '<header><span class="badge b-{w}">{w}</span><span class="mono">{n}</span><span class="muted">{s} · {c}</span><span class="fold muted"></span></header>'.format(
+            w=_e(worst), n=_e(tool.name + version), s=_e(source.label), c=_e(_counts(items)))
+        body = ['<p class="muted mono">{}</p>'.format(_e(display(tool.location, home)))]
+        if source.kind in _UPGRADE:
+            body.append('<p>Upgrade: <code class="cmd">{}</code> then check again.</p>'.format(_e(upgrade_command(source, tool))))
+        for item in items:
+            if item.rule_id in {"EXT001", "EXT002"}:
+                body.append('<p><span class="badge b-{s}">{s}</span> <code>{r}</code> {m}</p><p class="muted">{c}</p>'.format(s=_e(item.severity), r=_e(item.rule_id), m=_e(item.message), c=_e(item.recommendation)))
+        package_rows = rules_vulns.package_rows(items, details)
+        if package_rows:
+            table = ['<div class="tablewrap"><table><thead><tr><th>Package</th><th>Advisories</th><th>What to do</th><th>IDs</th></tr></thead><tbody>']
+            for package in package_rows:
+                action_class = "b-high" if package["malware"] else ""
+                table.append('<tr><td class="mono">{} {} <span class="muted">({})</span></td><td>{}</td><td><span class="action {}">{}</span></td><td>{}</td></tr>'.format(
+                    _e(package["name"]), _e(package["version"]), _e(package["ecosystem"]), _e(package["counts"]), action_class, _e(package["action"]), report_html.advisory_links(package["advisories"])))
+            table.append("</tbody></table></div>")
+            body.append("".join(table))
+        opened = " open" if row_level != "clear" and index < 5 else ""
+        parts.append('<section class="file tool" id="t{}"><details{}><summary>{}</summary><div class="body">{}</div></details></section>'.format(index, opened, head, "".join(body)))
+
+    parts.append("<h2>Everything installed</h2>")
+    for source, tools in inventory:
+        listing = []
+        for tool in sorted(tools, key=lambda item: item.name.lower()):
+            items = by_tool.get(id(tool), [])
+            worst = report_html._worst(items)
+            dot = "t-high" if worst == "high" else "t-medium" if worst else "t-clean"
+            version = "" if source.kind == "projects" else " " + (tool.version or "?")
+            listing.append('<li class="{}"><span class="dot"></span><span class="mono">{}</span>{}</li>'.format(dot, _e(tool.name + version), " " + _e(_counts(items)) if items else ""))
+        parts.append('<details class="tree-block"><summary><strong>{}</strong> <span class="muted mono">{}</span> <span class="muted">({})</span></summary><ul class="installed">{}</ul></details>'.format(
+            _e(source.label), _e(display(source.root, home)), len(tools), "".join(listing)))
+
+    parts.append("<footer><p>aeppo read metadata files only and ran none of the installed tools. Only package names, ecosystems and versions were sent to OSV.dev. "
+                 "A clean result means nothing known, not safe.</p><p>Paths under your home folder are shown as ~.</p></footer>")
+    return report_html.page("aeppo inventory", "".join(parts))
+
+
 def _json_report(inventory, found, level, checked, home):
     return json.dumps({
         "verdict": level,
@@ -489,6 +570,8 @@ def run(output_format="text", output=None, offline=False, show_details=False, pr
     inventory, found, details, level = result.inventory, result.found, result.details, result.level
     if output_format == "json":
         report = _json_report(inventory, found, level, not offline, home)
+    elif output_format == "html":
+        report = _html_report(inventory, found, details, level, not offline, home)
     else:
         report = _text_report(inventory, found, details, level, not offline, home, show_details)
     if output:

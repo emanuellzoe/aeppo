@@ -176,6 +176,7 @@ aeppo inventory --details    # every advisory and the package that has it
 aeppo inventory --projects ~/code   # also every project folder in ~/code, from its lockfiles
 aeppo inventory --offline    # only list what is installed; no lookups
 aeppo inventory --format json --output inventory.json
+aeppo inventory --format html --output inventory.html   # visual report, open it in a browser
 ```
 
 `aeppo inventory` lists the tools installed on this machine and checks every package version they contain, including dependencies, in OSV.dev. It reads metadata files only and never runs an installed tool:
@@ -189,7 +190,7 @@ aeppo inventory --format json --output inventory.json
 | Projects (`--projects DIR`) | Every lockfile `aeppo scan --osv` reads, in each folder of `DIR` (or in `DIR` itself when it has a lockfile at its top); `node_modules`, virtual environments and hidden folders are skipped |
 | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
 
-The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (for a project, the packages to upgrade and the version that fixes them) (`npm install -g NAME@latest`, `pnpm add -g NAME@latest`, `pipx upgrade NAME`, `cargo install --locked NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
+The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (for a project, the packages to upgrade and the version that fixes them) (`npm install -g NAME@latest`, `pnpm add -g NAME@latest`, `pipx upgrade NAME`, `cargo install --locked NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. `--format html` writes a self-contained page with the same safeguards as the `check` report (no JavaScript, a strict Content-Security-Policy, everything escaped): the verdict, a card per source, each tool with issues with its upgrade command and a table of vulnerable packages linked to OSV.dev, and the full list of what is installed. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
 
 Only package names, ecosystems and versions are sent to OSV.dev. Editor extensions are compared with the list of malicious extensions that Microsoft publishes for VS Code (`https://main.vscode-cdn.net/extensions/marketplace.json`, downloaded without sending anything about this machine). `--offline` does neither.
 

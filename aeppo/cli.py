@@ -99,7 +99,7 @@ def main(argv=None):
     check_parser.add_argument("--output", type=Path, metavar="FILE", help="write the report to FILE instead of standard output")
     check_parser.add_argument("--no-osv", action="store_true", help="do not look up dependencies in OSV.dev (no network use besides the clone)")
     inventory_parser = subparsers.add_parser("inventory", help="list globally installed npm/pnpm packages, pipx apps and editor extensions, and check their versions in OSV.dev")
-    inventory_parser.add_argument("--format", choices=["text", "json"], default="text")
+    inventory_parser.add_argument("--format", choices=["text", "json", "html"], default="text", help="html writes a self-contained page")
     inventory_parser.add_argument("--output", type=Path, metavar="FILE", help="write the report to FILE instead of standard output")
     inventory_parser.add_argument("--projects", action="append", default=[], type=Path, metavar="DIR", help="also check the lockfiles of every project folder in DIR (or DIR itself); may be repeated")
     inventory_parser.add_argument("--details", action="store_true", help="list every advisory and the package that has it")
