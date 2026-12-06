@@ -55,6 +55,16 @@ class FakeHome:
             {"identifier": {"id": "good.theme"}, "version": "0.9.0", "relativeLocation": "good.theme-0.9.0", "metadata": {"source": "gallery"}},
         ]))
         write(extensions / ".obsolete", json.dumps({"good.theme-0.9.0": True}))
+        brew = self.brew = home / "brew"
+        receipt = lambda tap, when: json.dumps({"time": when, "installed_on_request": True, "source": {"tap": tap}})
+        write(brew / "Cellar" / "demo-lib" / "1.0" / "INSTALL_RECEIPT.json", receipt("homebrew/core", 100))
+        write(brew / "Cellar" / "demo-lib" / "1.1" / "INSTALL_RECEIPT.json", receipt("homebrew/core", 200))
+        write(brew / "Cellar" / "tapped" / "2.0" / "INSTALL_RECEIPT.json", receipt("someone/tools", 100))
+        write(brew / "Cellar" / "local-file" / "0.1" / "INSTALL_RECEIPT.json", receipt(None, 100))
+        (brew / "Cellar" / "no-receipt" / "3.0").mkdir(parents=True)
+        write(brew / "Caskroom" / "demo-app" / ".metadata" / "INSTALL_RECEIPT.json", json.dumps({"source": {"tap": "homebrew/cask", "version": "4.2"}}))
+        (brew / "Caskroom" / "demo-app" / "4.2").mkdir()
+        write(brew / "Caskroom" / "odd-app" / ".metadata" / "INSTALL_RECEIPT.json", json.dumps({"source": {"tap": "someone/casks", "version": "1.0"}}))
 
     def close(self):
         self.directory.cleanup()
@@ -114,7 +124,7 @@ class InventoryTests(unittest.TestCase):
     def test_json_report(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            inventory.run(output_format="json", offline=True, home=self.home, env={})
+            inventory.run(output_format="json", offline=True, home=self.home, env={}, system_paths=False)
         data = json.loads(out.getvalue())
         self.assertEqual(data["verdict"], "review")
         self.assertEqual({source["kind"] for source in data["sources"]}, {"npm", "pnpm", "pipx", "cargo", "extensions"})
@@ -160,11 +170,39 @@ class InventoryTests(unittest.TestCase):
         self.assertIn('href="https://osv.dev/vulnerability/GHSA-aaaa-bbbb-cccc"', page)
         self.assertIn("pnpm add -g demo-deploy@latest", page)
 
+    def test_homebrew(self):
+        env = {"HOMEBREW_PREFIX": str(self.home / "brew")}
+        tools = {(source.kind, tool.name): tool for source, items in inventory.collect(inventory.discover(self.home, env=env, system_paths=False)) for tool in items}
+        self.assertEqual(tools[("brew", "demo-lib")].version, "1.1")  # the newest install, not 1.0
+        self.assertEqual(tools[("cask", "demo-app")].version, "4.2")
+        self.assertEqual(tools[("brew", "no-receipt")].version, "3.0")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = inventory.run(offline=True, home=self.home, env=env, system_paths=False)
+        text = out.getvalue()
+        self.assertEqual(code, 1)  # BREW001 is low; the .vsix extension sets the verdict
+        self.assertIn("Homebrew formulae (~/brew/Cellar): 4 installed\n", text)
+        self.assertIn("Homebrew casks (~/brew/Caskroom): 2 installed\n", text)
+        self.assertIn("[low] tapped 2.0 (Homebrew formulae): Homebrew tapped 2.0 was installed from the third-party tap someone/tools.", text)
+        self.assertIn("[low] local-file 0.1 (Homebrew formulae): Homebrew local-file 0.1 was installed from a local or unknown formula file, not a tap.", text)
+        self.assertIn("[low] odd-app 1.0 (Homebrew casks)", text)
+        for official in ("demo-lib", "demo-app", "no-receipt"):
+            self.assertNotIn("] {} ".format(official), text)
+        self.assertNotIn("brew upgrade", text)
+
     def test_homebrew_npm_upgrades_with_brew(self):
         source = inventory.Source("npm", "npm global", Path("/opt/homebrew/lib/node_modules"))
         tool = inventory.Tool("npm", "npm", "11.0.0", source.root / "npm", [], {})
         self.assertEqual(inventory.upgrade_command(source, tool), "brew upgrade node")
         self.assertEqual(inventory.upgrade_command(source._replace(root=Path("/x/lib/node_modules")), tool), "npm install -g npm@latest")
+
+    def test_html_report_when_clear(self):
+        with tempfile.TemporaryDirectory() as empty:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = inventory.run(output_format="html", offline=True, home=empty, env={}, system_paths=False)
+        self.assertEqual(code, 0)
+        self.assertIn("<strong>NO KNOWN ISSUES</strong>in the installed versions", out.getvalue())
 
     def test_empty_home(self):
         with tempfile.TemporaryDirectory() as empty:

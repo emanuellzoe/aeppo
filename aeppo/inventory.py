@@ -1,7 +1,8 @@
 """aeppo inventory: what is installed on this machine, checked against OSV.dev.
 
 Only metadata files are read: package.json and npm's hidden lockfile, pnpm-lock.yaml, Python
-``*.dist-info/METADATA`` and editor ``extensions.json``. No installed tool is ever run, because
+``*.dist-info/METADATA``, cargo's ``.crates2.json``, Homebrew's ``INSTALL_RECEIPT.json`` and editor
+``extensions.json``. No installed tool is ever run, because
 running a tool is exactly what a compromised one wants.
 """
 import datetime
@@ -23,7 +24,8 @@ Tool = namedtuple("Tool", "source name version location packages extra")
 MARKETPLACE_CONTROL_URL = "https://main.vscode-cdn.net/extensions/marketplace.json"
 _MAX_METADATA_BYTES = 256 * 1024
 _EDITORS = ((".vscode", "VS Code"), (".vscode-insiders", "VS Code Insiders"), (".vscode-oss", "VSCodium"), (".cursor", "Cursor"), (".windsurf", "Windsurf"), (".kiro", "Kiro"))
-_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "extensions": "editor extensions", "projects": "project"}
+_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "brew": "Homebrew", "cask": "Homebrew cask", "extensions": "editor extensions", "projects": "project"}
+_HOMEBREW_ROOTS = ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew")
 
 
 def _existing(paths):
@@ -75,6 +77,13 @@ def discover(home=None, env=None, system_paths=True):
     cargo = [Path(env["CARGO_HOME"])] if env.get("CARGO_HOME") else []
     cargo.append(home / ".cargo")
     sources += [Source("cargo", "cargo install", root) for root in _existing(cargo) if (root / ".crates2.json").is_file()]
+
+    brew = [Path(env["HOMEBREW_PREFIX"])] if env.get("HOMEBREW_PREFIX") else []
+    if system_paths:
+        brew += [Path(root) for root in _HOMEBREW_ROOTS]
+    brew = _existing(brew)
+    sources += [Source("brew", "Homebrew formulae", root) for root in _existing([prefix / "Cellar" for prefix in brew])]
+    sources += [Source("cask", "Homebrew casks", root) for root in _existing([prefix / "Caskroom" for prefix in brew])]
 
     for directory, label in _EDITORS:
         sources += [Source("extensions", label + " extensions", root) for root in _existing([home / directory / "extensions"])]
@@ -207,6 +216,46 @@ def _cargo_tools(root):
     return tools
 
 
+def _official_tap(tap):
+    return isinstance(tap, str) and tap.lower().startswith("homebrew/")
+
+
+def _brew_tools(root):
+    """Formulae in Homebrew's Cellar, from the ``INSTALL_RECEIPT.json`` of each installed version.
+
+    OSV.dev has no Homebrew ecosystem, so formulae are listed, not looked up. The receipt names the
+    tap a formula came from; ``brew`` itself is never run.
+    """
+    tools = []
+    for formula in sorted(path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")):
+        installed = []
+        for version in (path for path in formula.iterdir() if path.is_dir() and not path.name.startswith(".")):
+            receipt = _read_json(version / "INSTALL_RECEIPT.json")
+            receipt = receipt if isinstance(receipt, dict) else {}
+            when = receipt.get("time") if isinstance(receipt.get("time"), (int, float)) else 0
+            installed.append((when, version.name, version, receipt))
+        if not installed:
+            continue
+        # Old versions stay in the Cellar until ``brew cleanup``; the newest install is the one in use.
+        _when, version, location, receipt = max(installed, key=lambda item: (item[0], item[1]))
+        source = receipt.get("source") if isinstance(receipt.get("source"), dict) else {}
+        tools.append(Tool("brew", formula.name, version, location, [], {"tap": source.get("tap"), "receipt": bool(receipt), "on_request": receipt.get("installed_on_request")}))
+    return tools
+
+
+def _cask_tools(root):
+    """Apps installed with ``brew install --cask``, from ``Caskroom/<cask>/.metadata/INSTALL_RECEIPT.json``."""
+    tools = []
+    for cask in sorted(path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")):
+        receipt = _read_json(cask / ".metadata" / "INSTALL_RECEIPT.json")
+        receipt = receipt if isinstance(receipt, dict) else {}
+        source = receipt.get("source") if isinstance(receipt.get("source"), dict) else {}
+        versions = sorted(path.name for path in cask.iterdir() if path.is_dir() and not path.name.startswith("."))
+        version = source.get("version") if isinstance(source.get("version"), str) else (versions[-1] if versions else "")
+        tools.append(Tool("cask", cask.name, version, cask, [], {"tap": source.get("tap"), "receipt": bool(receipt), "on_request": receipt.get("installed_on_request")}))
+    return tools
+
+
 def _project_tools(root):
     """One tool per project folder under ``root`` (or ``root`` itself when it has a lockfile at its top).
 
@@ -257,7 +306,7 @@ def _extension_tools(root):
     return tools
 
 
-_READERS = {"npm": _npm_tools, "pnpm": _pnpm_tools, "pipx": _pipx_tools, "cargo": _cargo_tools, "extensions": _extension_tools, "projects": _project_tools}
+_READERS = {"npm": _npm_tools, "pnpm": _pnpm_tools, "pipx": _pipx_tools, "cargo": _cargo_tools, "brew": _brew_tools, "cask": _cask_tools, "extensions": _extension_tools, "projects": _project_tools}
 
 
 def collect(sources, errors=None):
@@ -314,6 +363,8 @@ def upgrade_command(source, tool):
 
 
 _UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}", "cargo": "cargo install --locked {}"}
+# Findings whose recommendation is shown in place of an upgrade command.
+_NOTE_RULES = {"EXT001", "EXT002", "BREW001"}
 
 
 def tool_rows(inventory, found, home=None):
@@ -345,9 +396,13 @@ def findings(inventory, results=None, malicious=None, details=None, home=None):
         for tool in tools:
             label = tool_label(source, tool, home)
             entries.extend((label, None, package) for package in tool.packages)
+            location = display(tool.location, home)
+            if source.kind in {"brew", "cask"} and tool.extra.get("receipt") and not _official_tap(tool.extra.get("tap")):
+                tap = tool.extra.get("tap")
+                origin = "the third-party tap {}".format(tap) if isinstance(tap, str) and tap else "a local or unknown formula file, not a tap"
+                found.append(make_finding(location, 1, "BREW001", "{} {} {} was installed from {}.".format(_KINDS[source.kind], tool.name, tool.version, origin)))
             if source.kind != "extensions":
                 continue
-            location = display(tool.location, home)
             if malicious is not None and tool.name in malicious:
                 finding = make_finding(location, 1, "EXT001", "{} {} is on the marketplace's list of malicious extensions.".format(tool.name, tool.version))
                 found.append(finding)
@@ -384,13 +439,13 @@ def _text_report(inventory, found, details, level, checked, home, show_details=F
     lines = ["aeppo inventory", "", "Installed:"]
     for source, tools in inventory:
         package_count = len({(p.ecosystem, p.name, p.version) for tool in tools for p in tool.packages})
-        extra = ", {} package version(s)".format(package_count) if source.kind != "extensions" else ""
+        extra = ", {} package version(s)".format(package_count) if source.kind not in {"extensions", "brew", "cask"} else ""
         if source.kind == "projects":
             lines.append("  projects ({}): {} with lockfiles{}".format(display(source.root, home), len(tools), extra))
             continue
         lines.append("  {} ({}): {} installed{}".format(source.label, display(source.root, home), len(tools), extra))
     if not inventory:
-        lines.append("  No global npm/pnpm packages, pipx apps or editor extensions were found in the usual places.")
+        lines.append("  No global npm/pnpm packages, pipx apps, cargo crates, Homebrew formulae or editor extensions were found in the usual places.")
     lines += ["", _VERDICT_TEXT[level]]
     if not checked:
         lines.append("(offline: versions were not looked up)")
@@ -410,7 +465,7 @@ def _text_report(inventory, found, details, level, checked, home, show_details=F
                     lines.append("      -> {} {} ({}): {}".format(row["name"], row["version"], row["counts"], row["action"]))
                 if len(package_rows) > 5:
                     lines.append("      -> and {} more package version(s); see --details".format(len(package_rows) - 5))
-            elif any(item.rule_id in {"EXT001", "EXT002"} for item in items):
+            elif any(item.rule_id in _NOTE_RULES for item in items):
                 lines.append("      -> " + items[0].recommendation)
             elif source.kind in _UPGRADE:
                 lines.append("      -> {}  (then run aeppo inventory again)".format(upgrade_command(source, tool)))
@@ -433,7 +488,7 @@ def _html_report(inventory, found, details, level, checked, home):
     parts = ['<header><h1>aeppo inventory</h1><div class="sub">{}</div></header>'.format(
         _e("Checked {}{}".format(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "" if checked else " · offline, versions not looked up")))]
     label = {"danger": "DANGER", "review": "REVIEW", "clear": "NO KNOWN ISSUES"}[level]
-    banner = ['<div class="banner {}"><strong>{}</strong>{}'.format(level, label, _e(_VERDICT_TEXT[level].split(": ", 1)[1]))]
+    banner = ['<div class="banner {}"><strong>{}</strong>{}'.format(level, label, _e(_VERDICT_TEXT[level][len(label):].lstrip(": ")))]
     if rows:
         banner.append('<ul class="reasons">')
         for index, (row_level, source, tool, items) in enumerate(rows[:10]):
@@ -454,13 +509,13 @@ def _html_report(inventory, found, details, level, checked, home):
         worst = report_html._worst(items)
         packages = len({(p.ecosystem, p.name, p.version) for tool in tools for p in tool.packages})
         count = "{} {}".format(len(tools), "with lockfiles" if source.kind == "projects" else "installed")
-        if source.kind != "extensions":
+        if source.kind not in {"extensions", "brew", "cask"}:
             count += " · {} package version(s)".format(packages)
         status = "{} with issues ({})".format(sum(1 for tool in tools if id(tool) in by_tool), _counts(items)) if items else "no known issues"
         parts.append('<div class="card s-{}"><h3>{}</h3><div class="n mono">{}</div><p>{}</p><p class="muted">{}</p></div>'.format(
             worst or "none", _e(source.label), _e(display(source.root, home)), _e(count), _e(status)))
     if not inventory:
-        parts.append('<p class="muted">No global npm/pnpm packages, pipx apps, cargo crates or editor extensions were found in the usual places.</p>')
+        parts.append('<p class="muted">No global npm/pnpm packages, pipx apps, cargo crates, Homebrew formulae or editor extensions were found in the usual places.</p>')
     parts.append("</div>")
 
     if rows:
@@ -471,10 +526,10 @@ def _html_report(inventory, found, details, level, checked, home):
         head = '<header><span class="badge b-{w}">{w}</span><span class="mono">{n}</span><span class="muted">{s} · {c}</span><span class="fold muted"></span></header>'.format(
             w=_e(worst), n=_e(tool.name + version), s=_e(source.label), c=_e(_counts(items)))
         body = ['<p class="muted mono">{}</p>'.format(_e(display(tool.location, home)))]
-        if source.kind in _UPGRADE:
+        if source.kind in _UPGRADE and not any(item.rule_id in _NOTE_RULES for item in items):
             body.append('<p>Upgrade: <code class="cmd">{}</code> then check again.</p>'.format(_e(upgrade_command(source, tool))))
         for item in items:
-            if item.rule_id in {"EXT001", "EXT002"}:
+            if item.rule_id in _NOTE_RULES:
                 body.append('<p><span class="badge b-{s}">{s}</span> <code>{r}</code> {m}</p><p class="muted">{c}</p>'.format(s=_e(item.severity), r=_e(item.rule_id), m=_e(item.message), c=_e(item.recommendation)))
         package_rows = rules_vulns.package_rows(items, details)
         if package_rows:

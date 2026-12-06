@@ -171,7 +171,7 @@ The page is safe to open even when the repository is hostile: every value from t
 ## Checking what is already installed
 
 ```sh
-aeppo inventory              # global npm/pnpm packages, pipx apps, cargo crates and editor extensions
+aeppo inventory              # global npm/pnpm packages, pipx apps, cargo crates, Homebrew and editor extensions
 aeppo inventory --details    # every advisory and the package that has it
 aeppo inventory --projects ~/code   # also every project folder in ~/code, from its lockfiles
 aeppo inventory --offline    # only list what is installed; no lookups
@@ -187,6 +187,7 @@ aeppo inventory --format html --output inventory.html   # visual report, open it
 | pnpm global packages | `pnpm-lock.yaml` of each global install (`PNPM_HOME`) |
 | pipx apps | `*.dist-info/METADATA` in each pipx virtual environment (`PIPX_HOME`) |
 | `cargo install` crates | cargo's own record, `.crates2.json` (`CARGO_HOME`); only crates.io releases are looked up, and cargo keeps no record of their dependencies |
+| Homebrew formulae and casks | `INSTALL_RECEIPT.json` in the Cellar and Caskroom (`HOMEBREW_PREFIX`, `/opt/homebrew`, `/usr/local`, Linuxbrew); listed, not looked up (OSV.dev has no Homebrew ecosystem), and checked for where they came from |
 | Projects (`--projects DIR`) | Every lockfile `aeppo scan --osv` reads, in each folder of `DIR` (or in `DIR` itself when it has a lockfile at its top); `node_modules`, virtual environments and hidden folders are skipped |
 | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
 
@@ -198,6 +199,7 @@ Only package names, ecosystems and versions are sent to OSV.dev. Editor extensio
 |---|---|
 | `EXT001` | Installed editor extension on the marketplace's malicious list |
 | `EXT002` | Editor extension installed from a `.vsix` file rather than the marketplace |
+| `BREW001` | Homebrew formula or cask installed from a third-party tap or a local formula file (low: third-party taps are not reviewed by Homebrew's maintainers) |
 
 ### Watching for new issues
 

@@ -90,6 +90,7 @@ RULES = {
     "SRC002": Rule("Identifier mixes Latin letters with lookalike Cyrillic or Greek letters (homoglyph).", "medium", "medium", "obfuscation", "Replace the lookalike letters; a homoglyph name can shadow a trusted function or package."),
     "EXT001": Rule("Installed editor extension is on the marketplace's list of malicious extensions.", "high", "high", "malware", "Uninstall it now, then rotate the credentials and tokens this machine holds; Microsoft removes and flags extensions it has confirmed as malicious."),
     "EXT002": Rule("Editor extension was installed from a .vsix file instead of the marketplace.", "medium", "medium", "supply-chain", "Check where the .vsix came from; sideloaded extensions skip the marketplace's malware scanning and do not update automatically."),
+    "BREW001": Rule("Homebrew formula or cask was installed from a third-party tap or a local file.", "low", "medium", "supply-chain", "Check that you trust the tap's owner; third-party taps are not reviewed by Homebrew's maintainers, and their formulae run Ruby code when installed and upgraded."),
     "SRC001": Rule("Bidirectional Unicode control character can make code render differently from how it runs (Trojan Source).", "high", "medium", "obfuscation", "Remove the control character, or confirm it only appears inside an intended string literal."),
 }
 
