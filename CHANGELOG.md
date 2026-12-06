@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory --format html` writes a visual report: verdict, a card per source, each tool with issues (location, upgrade command, vulnerable packages linked to OSV.dev) and everything installed. No JavaScript, strict CSP, paths under home shown as `~`.
+
 ## 0.17.0 (2026-12-06)
 
 - Rust: `AUTO004` reports procedural macros that run a program or use the network (they run at compile time and when rust-analyzer opens the project), and notes `proc-macro = true` crates at low severity. `Cargo.toml` is now read for `git` dependencies and `[patch]` entries (`DEP002`: medium, low when pinned to a full commit, high over `git://` or `http://`).
