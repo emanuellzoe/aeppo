@@ -330,7 +330,7 @@ SARIF locations are written relative to the working directory, which is the repo
 | `SEC007` | Anthropic API key (`sk-ant-api03-` and similar versioned prefixes) | Does not validate the key |
 | `SEC008` | Google API key beginning with `AIza` | Does not validate the key |
 | `DEP001` | Unconstrained requirement in `requirements.txt` | Dependency hygiene signal; not a vulnerability verdict |
-| `DEP002` | Direct URL, VCS, or local dependency reference | Verify the source and pin to an immutable revision |
+| `DEP002` | Direct URL, VCS, or local dependency reference; in `Cargo.toml`, `git = ...` dependencies and `[patch]` entries (low when pinned with a full `rev`, high over `git://` or `http://`) | Verify the source and pin to an immutable revision |
 | `DEP003` | npm install lifecycle script in `package.json` | Review commands before installing dependencies |
 | `DEP004` | Install or `prepare` script that downloads content and pipes it into a shell or interpreter (`curl ... \| sh`, `bash <(curl ...)`) | Reported in addition to `DEP003` |
 
@@ -368,6 +368,7 @@ A backdoor in a cloned repository usually sits where a tool runs code without be
 | `DEP003` / `DEP004` | Composer install hooks (`post-install-cmd`, `post-autoload-dump`, …); `DEP004` when one pipes a download into an interpreter | Composer hooks are routine in frameworks, so `DEP003` is low for Composer |
 | `AUTO003` | `.vscode/settings.json` that points a tool (`python.defaultInterpreterPath`, `*.executablePath`, `*.serverPath`, terminal profiles, …) at a program **committed to the repository**, or sets `NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `BASH_ENV`, `PYTHONSTARTUP` and similar for terminals | VS Code and its extensions start these tools when the folder opens; a local `.venv` interpreter that is not committed is not reported |
 | `BLD003` | `.cargo/config.toml` `rustc-wrapper`, `rustc`, `rustdoc` (high for a program in the repository, low for a named tool such as `sccache`), `linker` in the repository (high), `runner` in the repository (medium) | Wrappers run on every build and when rust-analyzer opens the project |
+| `AUTO004` | Rust procedural macro (a file with `#[proc_macro]`, `#[proc_macro_derive]` or `#[proc_macro_attribute]`) that calls `Command::new` or a network API (medium); `proc-macro = true` in a `Cargo.toml` (low, informational) | Proc macros run inside the compiler, and rust-analyzer expands them as soon as an IDE opens the folder |
 | `BLD004` | `gradle-wrapper.properties` or `.mvn/wrapper/maven-wrapper.properties` downloading the distribution or wrapper jar from anywhere but `services.gradle.org` / `repo.maven.apache.org` | `./gradlew` and IDE import run what it downloads |
 | `DEP005` | `.yarnrc.yml` / `.yarnrc` `yarnPath` outside `.yarn/releases/yarn-*.cjs` (high; low for the usual committed release), Yarn plugins outside `@yarnpkg` (medium), `.npmrc` `node-options` with `--require`/`--import` (high), `onload-script` (high), `script-shell` or `git` pointing into the repository (high; low for a named program) | Runs on every `yarn` or `npm` command in the folder |
 | `DEP006` | `pyproject.toml` `[build-system] backend-path` | The in-tree build backend runs on `pip install .` (setuptools itself does this legitimately) |

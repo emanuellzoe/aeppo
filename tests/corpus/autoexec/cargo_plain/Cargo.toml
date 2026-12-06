@@ -1,0 +1,8 @@
+[package]
+name = "plain"
+version = "0.1.0"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+core = { path = "crates/core" }
+# git = "https://example.invalid/commented.git"

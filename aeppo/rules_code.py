@@ -33,7 +33,7 @@ _NAMES = {"Gemfile": "ruby", "Rakefile": "ruby"}
 # Substrings a file needs before it is worth lexing.
 _HINTS = {
     "go": ("exec.Command", "net.Dial"),
-    "rust": ("Command::new",),
+    "rust": ("Command::new", "proc_macro"),
     "java": ("Runtime", "ProcessBuilder", "ObjectInputStream"),
     "php": ("eval", "exec", "system", "passthru", "popen", "proc_open", "unserialize", "create_function", "assert", "preg_replace", "`"),
     "ruby": ("eval", "system", "exec", "spawn", "popen", "Open3", "Marshal", "`", "%x"),
@@ -170,6 +170,10 @@ def _go(source):
 # --- Rust -----------------------------------------------------------------------------------
 
 _RUST_COMMAND = re.compile(r"\bCommand::new\s*\(")
+# A procedural macro runs inside the compiler: on cargo build or check, and as soon as an IDE with
+# rust-analyzer opens the project, which expands macros to analyze the code.
+_RUST_PROC_MACRO = re.compile(r"#\s*\[\s*proc_macro(?:_derive|_attribute)?\b|\bextern\s+crate\s+proc_macro\b|\buse\s+proc_macro::")
+_RUST_COMPILE_TIME_NETWORK = re.compile(r"\b(?:reqwest|ureq|attohttpc|isahc|hyper|minreq|curl)::|\bTcpStream::connect\b|\bUdpSocket::bind\b")
 _RUST_CHAIN = re.compile(r"\s*\.\s*(\w+)\s*(?:::\s*<[^>]*>\s*)?\(")
 _RUST_ARRAY = (re.compile(r"&?\s*\["), re.compile(r"vec!\s*\["))
 _RUST_NETWORK = re.compile(r"\bTcpStream::connect\b|\bUdpSocket::bind\b")
@@ -203,6 +207,12 @@ def _rust(source):
         if _report(hits, line, classification, "RS001"):
             interactive.append(line)
     _network_shell(hits, interactive, bool(_RUST_NETWORK.search(masked)), "Rust")
+    if _RUST_PROC_MACRO.search(masked):
+        for match in _RUST_COMMAND.finditer(masked):
+            hits.append((source.line_of(match.start()), "AUTO004", None, "Procedural macro runs a program at compile time, which includes an IDE opening the project (rust-analyzer expands macros)."))
+        network = _RUST_COMPILE_TIME_NETWORK.search(masked)
+        if network:
+            hits.append((source.line_of(network.start()), "AUTO004", None, "Procedural macro uses the network at compile time, which includes an IDE opening the project (rust-analyzer expands macros)."))
     return hits
 
 

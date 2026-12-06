@@ -2,6 +2,11 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- Rust: `AUTO004` reports procedural macros that run a program or use the network (they run at compile time and when rust-analyzer opens the project), and notes `proc-macro = true` crates at low severity. `Cargo.toml` is now read for `git` dependencies and `[patch]` entries (`DEP002`: medium, low when pinned to a full commit, high over `git://` or `http://`).
+- `aeppo check`: files named `name_test.<ext>` count as tests, so fixtures such as `utf16_test.dll` beside Go tests are listed with the tests.
+
 ## 0.16.0 (2026-12-06)
 
 - `aeppo watch run` checks the inventory (and `--projects`) and reports only what is new or fixed since the last run, keeping its history in a per-user state folder; `--notify` shows a macOS notification for new findings. `aeppo watch install` (macOS) adds a daily LaunchAgent that runs it; `uninstall` removes it and `status` shows the last checks.

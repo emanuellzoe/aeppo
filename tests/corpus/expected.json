@@ -89,6 +89,12 @@
   "autoexec/maven_wrapper_mirror/.mvn/wrapper/maven-wrapper.properties": {"expect": ["2:BLD004:high"], "why": "official Maven distribution, but the wrapper jar comes from an unofficial host (.mvn is entered)"},
   "autoexec/makefile_remote/Makefile": {"expect": ["2:SH001:high"], "why": "make target pipes a download into sh"},
   "autoexec/makefile_plain/Makefile": {"expect": [], "why": "ordinary make targets"},
+  "autoexec/rust_proc_macro_command/Cargo.toml": {"expect": ["6:AUTO004:low"], "why": "the crate is a proc macro: it runs when the project is compiled or opened in an IDE"},
+  "autoexec/rust_proc_macro_command/src/lib.rs": {"expect": ["6:AUTO004:medium"], "why": "proc macro runs a program (echo) at compile time"},
+  "autoexec/rust_proc_macro_network/src/lib.rs": {"expect": ["6:AUTO004:medium"], "why": "proc macro opens a network connection at compile time"},
+  "autoexec/rust_proc_macro_plain/src/lib.rs": {"expect": [], "why": "proc macro that only transforms tokens; Command::new appears in a comment and a string"},
+  "autoexec/cargo_git_deps/Cargo.toml": {"expect": ["7:DEP002:medium", "8:DEP002:low", "12:DEP002:high", "15:DEP002:medium"], "why": "git dependency on a branch, one pinned to a commit, one over git://, and a [patch] from git"},
+  "autoexec/cargo_plain/Cargo.toml": {"expect": [], "why": "registry and in-repo path dependencies; a commented-out git line"},
 
   "opaque/blob_exec.py": {"expect": ["2:OBF001:high", "3:PY002:high"], "why": "base64 payload decoded and passed to exec (decodes to print)"},
   "opaque/blob_plain.js": {"expect": ["2:OBF001:low"], "why": "large encoded blob, nothing decodes or runs it"},

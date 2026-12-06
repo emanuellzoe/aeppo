@@ -70,6 +70,8 @@ def kind(path):
         return "devcontainer"
     if lower in {"dockerfile", "containerfile"} or lower.startswith("dockerfile.") or lower.endswith(".dockerfile"):
         return "dockerfile"
+    if name == "Cargo.toml":
+        return "cargo_toml"
     if name == "build.rs":
         return "build_rs"
     if name == "composer.json":
@@ -132,6 +134,45 @@ def _dockerfile(lines):
         command = " ".join(part.rstrip().rstrip("\\") for part in parts)
         hits.extend((start + 1, rule_id, None, None) for rule_id in rules_shell.check_command(command))
         index += 1
+    return hits
+
+
+_TOML_TABLE = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$")
+_CARGO_GIT = re.compile(r"\bgit\s*=\s*[\"']([^\"']+)[\"']")
+_CARGO_PINNED = re.compile(r"\brev\s*=\s*[\"'][0-9a-fA-F]{40}[\"']")
+_CARGO_PROC_MACRO = re.compile(r"^\s*proc[-_]macro\s*=\s*true\b")
+
+
+def _cargo_toml(lines):
+    """Git dependencies (DEP002) and proc-macro crates (AUTO004, low) in Cargo.toml."""
+    tables = []  # (start index, name) of each table
+    for index, line in enumerate(lines):
+        match = _TOML_TABLE.match(line)
+        if match:
+            tables.append((index, match.group(1).strip()))
+    hits = []
+    for index, line in enumerate(lines):
+        stripped = line.split("#", 1)[0]
+        table = next((name for start, name in reversed(tables) if start <= index), "")
+        if table == "lib" and _CARGO_PROC_MACRO.match(stripped):
+            hits.append((index + 1, "AUTO004", "low", "This crate is a procedural macro: its code runs when the project is compiled, and when an IDE with rust-analyzer opens it."))
+        match = _CARGO_GIT.search(stripped)
+        if not match:
+            continue
+        if "{" in stripped:
+            context = stripped
+        else:
+            start = next((start for start, _name in reversed(tables) if start <= index), 0)
+            end = next((begin for begin, _name in tables if begin > index), len(lines))
+            context = "\n".join(item.split("#", 1)[0] for item in lines[start:end])
+        url = match.group(1)
+        insecure = not url.startswith(("https://", "ssh://", "git@"))
+        where = "a [patch] section, which replaces the crate for every dependency" if table.startswith("patch") else "a git repository"
+        message = "Dependency is fetched from {} ({}); crates.io and RustSec do not track it".format(where, url[:120])
+        if _CARGO_PINNED.search(context) and not insecure:
+            hits.append((index + 1, "DEP002", "low", message + ", but it is pinned to a commit."))
+        else:
+            hits.append((index + 1, "DEP002", "high" if insecure else None, message + (" over an unencrypted protocol." if insecure else "; pin it with rev = \"<full commit hash>\".")))
     return hits
 
 
@@ -363,6 +404,7 @@ _SCANNERS = {
     "devcontainer": _devcontainer,
     "dockerfile": _dockerfile,
     "build_rs": _build_rs,
+    "cargo_toml": _cargo_toml,
     "composer": _composer,
     "gradle": _gradle,
     "maven": _maven,
