@@ -438,18 +438,28 @@ def _json_report(inventory, found, level, checked, home):
     }, indent=2)
 
 
-def run(output_format="text", output=None, offline=False, show_details=False, projects=(), home=None, env=None, system_paths=True, client=None, fetch_marketplace=None):
-    """Run the inventory and print or write the report; return the exit code (3, 1, 0, or 2 on error)."""
+class InventoryError(Exception):
+    pass
+
+
+Evaluation = namedtuple("Evaluation", "inventory found details level checked")
+
+
+def evaluate(offline=False, projects=(), home=None, env=None, system_paths=True, client=None, fetch_marketplace=None, quiet=False):
+    """Collect the inventory and look it up; return an Evaluation. Raises InventoryError when OSV fails."""
+    def note(message):
+        if not quiet:
+            print(message, file=sys.stderr)
+
     errors = []
     sources = discover(home, env, system_paths)
     for directory in projects:
         if not Path(directory).is_dir():
-            print("aeppo: error: {} is not a directory".format(directory), file=sys.stderr)
-            return 2
+            raise InventoryError("{} is not a directory".format(directory))
         sources.append(Source("projects", "project", Path(os.path.abspath(str(directory)))))
     inventory = collect(sources, errors)
     for message in errors:
-        print("aeppo: warning: skipped {}".format(message), file=sys.stderr)
+        note("aeppo: warning: skipped {}".format(message))
     details = {}
     results = malicious = None
     if not offline:
@@ -458,16 +468,25 @@ def run(output_format="text", output=None, offline=False, show_details=False, pr
         try:
             results = client.query(packages) if packages else {}
         except osv.OSVError as error:
-            print("aeppo: error: could not check versions with OSV.dev: {}".format(error), file=sys.stderr)
-            return 2
-        print("aeppo: checked {} package version(s) against OSV.dev".format(len(packages)), file=sys.stderr)
+            raise InventoryError("could not check versions with OSV.dev: {}".format(error))
+        note("aeppo: checked {} package version(s) against OSV.dev".format(len(packages)))
         if any(source.kind == "extensions" for source, _tools in inventory):
             try:
                 malicious = fetch_malicious_extensions(fetch_marketplace)
             except (OSError, ValueError) as error:
-                print("aeppo: warning: could not read the marketplace's malicious-extension list: {}".format(error), file=sys.stderr)
+                note("aeppo: warning: could not read the marketplace's malicious-extension list: {}".format(error))
     found = findings(inventory, results, malicious, details, home)
-    level = verdict(found)
+    return Evaluation(inventory, found, details, verdict(found), not offline)
+
+
+def run(output_format="text", output=None, offline=False, show_details=False, projects=(), home=None, env=None, system_paths=True, client=None, fetch_marketplace=None):
+    """Run the inventory and print or write the report; return the exit code (3, 1, 0, or 2 on error)."""
+    try:
+        result = evaluate(offline, projects, home, env, system_paths, client, fetch_marketplace)
+    except InventoryError as error:
+        print("aeppo: error: {}".format(error), file=sys.stderr)
+        return 2
+    inventory, found, details, level = result.inventory, result.found, result.details, result.level
     if output_format == "json":
         report = _json_report(inventory, found, level, not offline, home)
     else:

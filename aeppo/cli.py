@@ -104,7 +104,28 @@ def main(argv=None):
     inventory_parser.add_argument("--projects", action="append", default=[], type=Path, metavar="DIR", help="also check the lockfiles of every project folder in DIR (or DIR itself); may be repeated")
     inventory_parser.add_argument("--details", action="store_true", help="list every advisory and the package that has it")
     inventory_parser.add_argument("--offline", action="store_true", help="only list what is installed; no OSV.dev or marketplace lookups")
+    watch_parser = subparsers.add_parser("watch", help="run the inventory on a schedule and report only what is new since the last check")
+    watch_commands = watch_parser.add_subparsers(dest="watch_command", required=True)
+    watch_run = watch_commands.add_parser("run", help="check once and report what is new or fixed since the last check")
+    watch_run.add_argument("--projects", action="append", default=[], type=Path, metavar="DIR", help="also check the projects in DIR; may be repeated")
+    watch_run.add_argument("--offline", action="store_true", help="no OSV.dev or marketplace lookups")
+    watch_run.add_argument("--notify", action="store_true", help="show a macOS notification when something new needs attention")
+    watch_install = watch_commands.add_parser("install", help="run 'aeppo watch run --notify' every day (macOS LaunchAgent)")
+    watch_install.add_argument("--projects", action="append", default=[], type=Path, metavar="DIR", help="also check the projects in DIR; may be repeated")
+    watch_install.add_argument("--hour", type=int, default=9, help="hour of the daily check, 0-23 (default 9)")
+    watch_install.add_argument("--minute", type=int, default=0, help="minute of the daily check (default 0)")
+    watch_commands.add_parser("uninstall", help="remove the daily schedule (history is kept)")
+    watch_commands.add_parser("status", help="show the schedule and the last checks")
     args = parser.parse_args(argv)
+    if args.command == "watch":
+        from aeppo import watch
+        if args.watch_command == "run":
+            return watch.run(projects=args.projects, offline=args.offline, notify=args.notify)
+        if args.watch_command == "install":
+            return watch.install(projects=args.projects, hour=args.hour, minute=args.minute)
+        if args.watch_command == "uninstall":
+            return watch.uninstall()
+        return watch.status()
     if args.command == "inventory":
         from aeppo import inventory
         return inventory.run(output_format=args.format, output=args.output, offline=args.offline, show_details=args.details, projects=args.projects)

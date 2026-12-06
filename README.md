@@ -198,6 +198,19 @@ Only package names, ecosystems and versions are sent to OSV.dev. Editor extensio
 | `EXT001` | Installed editor extension on the marketplace's malicious list |
 | `EXT002` | Editor extension installed from a `.vsix` file rather than the marketplace |
 
+### Watching for new issues
+
+```sh
+aeppo watch run --projects ~/code      # check once; report only what is new or fixed since the last check
+aeppo watch install --projects ~/code  # macOS: run it every day at 09:00 and notify you (--hour, --minute)
+aeppo watch status                     # the schedule and the last checks
+aeppo watch uninstall                  # remove the schedule; the history is kept
+```
+
+`aeppo watch run` runs the same checks as `aeppo inventory`, keeps the result in a per-user folder (`~/Library/Application Support/aeppo/watch` on macOS, `$XDG_STATE_HOME/aeppo/watch` elsewhere, or `AEPPO_STATE_DIR`), and prints only the findings that are new since the previous run, plus how many were fixed. The first run records the current findings as the starting point. Its exit code reflects the new findings only (3, 1 or 0). With `--notify`, a new finding of medium severity or above shows a macOS notification; its text is passed to `osascript` as arguments, never as script code.
+
+`aeppo watch install` is the only command that changes your system's schedule, and only when you run it: it writes `~/Library/LaunchAgents/dev.aeppo.watch.plist`, which runs `python -I -m aeppo watch run --notify` daily from aeppo's state folder (isolated mode, so nothing from another working directory is imported), with its output in `watch.log` there. On other systems it prints a cron line to add yourself and changes nothing.
+
 ## Known-vulnerable and malicious dependencies
 
 `aeppo scan PATH --osv` reads the exact versions pinned in lockfiles and looks them up in [OSV.dev](https://osv.dev/), which aggregates the GitHub Advisory Database, PyPA, RustSec, the Go vulnerability database, RubySec and the [OpenSSF Malicious Packages](https://github.com/ossf/malicious-packages) feed.
