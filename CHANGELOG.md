@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.16.0 (2026-12-06)
 
 - `aeppo watch run` checks the inventory (and `--projects`) and reports only what is new or fixed since the last run, keeping its history in a per-user state folder; `--notify` shows a macOS notification for new findings. `aeppo watch install` (macOS) adds a daily LaunchAgent that runs it; `uninstall` removes it and `status` shows the last checks.
 
