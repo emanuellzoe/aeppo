@@ -89,6 +89,10 @@ class SectionTests(unittest.TestCase):
             ("bin/tool", "BIN001", None, "run"),
             ("tests/data/sample.exe", "BIN001", None, "tests"),
             ("src/app.js", "OBF001", None, "run"),
+            ("crates/derive/src/lib.rs", "AUTO004", None, "open"),
+            ("crates/derive/Cargo.toml", "AUTO004", None, "open"),
+            ("Cargo.toml", "DEP002", None, "install"),
+            ("pkg/decoders/utf16_test.dll", "BIN001", None, "tests"),
         ]
         for path, rule_id, message, expected in cases:
             self.assertEqual(check.section(finding(path, rule_id, message=message)), expected, path)
@@ -114,6 +118,8 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(check.verdict([finding("bin/tool", "BIN001")])[0], "review")
         self.assertEqual(check.verdict([finding("tests/data/sample.exe", "BIN001")])[0], "clear")
         self.assertEqual(check.verdict([finding("vendor/icons.js", "OBF001")])[0], "clear")
+        self.assertEqual(check.verdict([finding("crates/derive/src/lib.rs", "AUTO004")])[0], "review")
+        self.assertEqual(check.verdict([finding("crates/derive/Cargo.toml", "AUTO004", "low")])[0], "clear")
 
 
 class RunTests(unittest.TestCase):

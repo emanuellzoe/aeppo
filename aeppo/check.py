@@ -44,7 +44,8 @@ _STRONG_RULES = {"MAL001", "NET001", "SH002", "SH003", "PY006"}
 _AUTOMATIC = {"open", "install", "build"}
 _INSTALL_NAMES = {"setup.py", "package.json", "composer.json", "Gemfile", "extconf.rb"}
 _TEST_DIRECTORIES = {"test", "tests", "__tests__", "spec", "specs", "testdata", "testing", "fixtures", "examples", "example", "e2e", "benchmarks"}
-_TEST_FILE = re.compile(r"(?:^test_.*\.py|_test\.(?:py|go|rb|exs?)|_spec\.rb|\.(?:test|spec)\.[cm]?[jt]sx?|Tests?\.(?:java|kt))$")
+# ``name_test.ext`` covers Go, Python and Ruby tests and fixtures beside them (utf16_test.dll).
+_TEST_FILE = re.compile(r"(?:^test_.*\.py|_test\.\w+|_spec\.rb|\.(?:test|spec)\.[cm]?[jt]sx?|Tests?\.(?:java|kt))$")
 
 
 def is_test_path(path):

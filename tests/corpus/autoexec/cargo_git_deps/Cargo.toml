@@ -1,0 +1,15 @@
+[package]
+name = "demo"
+version = "0.1.0"
+
+[dependencies]
+serde = "1"
+loose = { git = "https://example.invalid/loose.git", branch = "main" }
+pinned = { git = "https://example.invalid/pinned.git", rev = "0123456789abcdef0123456789abcdef01234567" }
+local = { path = "../local" }
+
+[dependencies.tabled]
+git = "git://example.invalid/tabled.git"
+
+[patch.crates-io]
+log = { git = "https://example.invalid/log.git" }
