@@ -1,6 +1,6 @@
 # Design: `aeppo inventory`
 
-Status: npm, pnpm, pipx, cargo, Homebrew, editor extensions, MCP servers and `--projects` are implemented. See the README for usage.
+Status: npm, pnpm, pipx, cargo, Homebrew, editor extensions, MCP servers, startup items (launchd, systemd, autostart), shell startup files, global git config and `--projects` are implemented. See the README for usage.
 
 ## Why
 
@@ -22,6 +22,7 @@ Metadata files only. aeppo never runs an installed tool (`npm ls`, `pip list`, `
 | Homebrew formulae and casks | `INSTALL_RECEIPT.json` in `Cellar/<formula>/<version>/` and `Caskroom/<cask>/.metadata/` | none (listed; the tap is checked) |
 | VS Code, Cursor, VSCodium extensions | `package.json` of each folder in `~/.vscode/extensions` and equivalents | none (see below) |
 | MCP servers of AI agents (Claude Code, Claude Desktop, Cursor, Windsurf, VS Code, Gemini CLI, Kiro, Codex) | Their MCP config files (JSON, JSON with comments, or Codex's TOML), read by `aeppo.mcp`; values of `env` and headers are never reported | npm or PyPI, for versions pinned after a package runner |
+| Startup items, shell startup files, global git config | launchd plists, systemd user units, autostart `.desktop` files, `~/.zshrc` and the like, `~/.gitconfig` and its `core.hooksPath` hooks, read by `aeppo.persistence` as text | none (checked for persistence patterns, `PER001`-`PER005`) |
 | Projects in a folder (`--projects DIR`) | Lockfiles, with the existing `aeppo.lockfiles` parsers, and project MCP configs | per lockfile |
 
 Locations are found from well-known paths and environment variables (`NPM_CONFIG_PREFIX`,

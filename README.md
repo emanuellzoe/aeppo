@@ -171,7 +171,7 @@ The page is safe to open even when the repository is hostile: every value from t
 ## Checking what is already installed
 
 ```sh
-aeppo inventory              # global npm/pnpm packages, pipx apps, cargo crates, Homebrew, editor extensions and MCP servers
+aeppo inventory              # global packages, Homebrew, editor extensions, MCP servers and what starts by itself
 aeppo inventory --details    # every advisory and the package that has it
 aeppo inventory --projects ~/code   # also every project folder in ~/code, from its lockfiles
 aeppo inventory --offline    # only list what is installed; no lookups
@@ -190,6 +190,9 @@ aeppo inventory --format html --output inventory.html   # visual report, open it
 | Homebrew formulae and casks | `INSTALL_RECEIPT.json` in the Cellar and Caskroom (`HOMEBREW_PREFIX`, `/opt/homebrew`, `/usr/local`, Linuxbrew); listed, not looked up (OSV.dev has no Homebrew ecosystem), and checked for where they came from |
 | Projects (`--projects DIR`) | Every lockfile `aeppo scan --osv` reads, in each folder of `DIR` (or in `DIR` itself when it has a lockfile at its top); `node_modules`, virtual environments and hidden folders are skipped |
 | MCP servers of AI agents | `~/.claude.json` (including its per-project servers), Claude Desktop's `claude_desktop_config.json`, `~/.cursor/mcp.json`, Windsurf's `mcp_config.json`, VS Code's user `mcp.json`, `~/.gemini/settings.json`, `~/.kiro/settings/mcp.json` and `~/.codex/config.toml`; with `--projects`, also `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and the like in each project. No server is started. A version pinned after `npx`, `uvx`, `pnpm dlx` or `pipx run` is looked up in OSV.dev |
+| Startup items | launchd plists in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`; systemd user units (`~/.config/systemd/user`) and XDG autostart entries (`~/.config/autostart`). Nothing is loaded |
+| Shell startup files | `~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.zlogin`, `~/.zlogout`, `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.profile`, fish's `config.fish` (and `ZDOTDIR`); read as text, never sourced |
+| Global git config | `~/.gitconfig` and `~/.config/git/config`, and the hooks in the folder `core.hooksPath` names |
 | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
 
 The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (for a project, the packages to upgrade and the version that fixes them) (`npm install -g --prefix PREFIX NAME@latest`, naming the npm prefix that holds this copy so the upgrade lands there even when another node is first on `PATH`; `pnpm add -g NAME@latest`, `pipx upgrade NAME`, `cargo install --locked NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. `--format html` writes a self-contained page with the same safeguards as the `check` report (no JavaScript, a strict Content-Security-Policy, everything escaped): the verdict, a card per source, each tool with issues with its upgrade command and a table of vulnerable packages linked to OSV.dev, and the full list of what is installed. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
@@ -205,6 +208,11 @@ Only package names, ecosystems and versions are sent to OSV.dev. Values of envir
 | `MCP002` | MCP server reached over plain `http://` on another host (medium) |
 | `MCP003` | MCP server config with a secret written in it, such as an `env` or header value named like a token or key (low; only the key names are reported) |
 | `MCP004` | MCP server that runs a shell command downloading a script and piping it to a shell (high) |
+| `PER001` | A launch item, startup entry, shell startup file, global git hook or git command setting that downloads code and runs it (`curl … \| sh`, `eval "$(curl …)"`, `source <(curl …)`, `base64 -d \| sh`) (high) |
+| `PER002` | Shell startup file that replaces `sudo`, `su`, `doas`, `passwd`, `login` or `security` with an alias or function, or sets `DYLD_INSERT_LIBRARIES`/`LD_PRELOAD` (high). `alias sudo='sudo '` and aliases that only add flags are not reported |
+| `PER003` | Launch item or startup entry whose program is in a temporary or shared folder, `~/Downloads`, `~/Library/Caches`, or is a hidden file (medium) |
+| `PER004` | Shell startup file that sets `NODE_OPTIONS` to `--require`/`--import` a module, sets `BASH_ENV`, or puts a temporary folder first on `PATH` (medium) |
+| `PER005` | Global git config with `core.hooksPath` or a `core.fsmonitor` command, which run in every repository (low) |
 
 ### Watching for new issues
 
@@ -215,7 +223,7 @@ aeppo watch status                     # the schedule and the last checks
 aeppo watch uninstall                  # remove the schedule; the history is kept
 ```
 
-`aeppo watch run` runs the same checks as `aeppo inventory`, keeps the result in a per-user folder (`~/Library/Application Support/aeppo/watch` on macOS, `$XDG_STATE_HOME/aeppo/watch` elsewhere, or `AEPPO_STATE_DIR`), and prints only the findings that are new since the previous run, plus how many were fixed. The first run records the current findings as the starting point. Its exit code reflects the new findings only (3, 1 or 0). With `--notify`, a new finding of medium severity or above shows a macOS notification; its text is passed to `osascript` as arguments, never as script code.
+`aeppo watch run` runs the same checks as `aeppo inventory`, keeps the result in a per-user folder (`~/Library/Application Support/aeppo/watch` on macOS, `$XDG_STATE_HOME/aeppo/watch` elsewhere, or `AEPPO_STATE_DIR`), and prints only the findings that are new since the previous run, plus how many were fixed. It also lists startup items (launch agents and daemons, systemd user units, autostart entries) that were not there at the previous run, even when they have no finding, because a new one is how software, wanted or not, makes itself start again; with `--notify` they are announced too. They do not change the exit code. The first run records the current findings as the starting point. Its exit code reflects the new findings only (3, 1 or 0). With `--notify`, a new finding of medium severity or above shows a macOS notification; its text is passed to `osascript` as arguments, never as script code.
 
 `aeppo watch install` is the only command that changes your system's schedule, and only when you run it: it writes `~/Library/LaunchAgents/dev.aeppo.watch.plist`, which runs `python -I -m aeppo watch run --notify` daily from aeppo's state folder (isolated mode, so nothing from another working directory is imported), with its output in `watch.log` there. On other systems it prints a cron line to add yourself and changes nothing.
 

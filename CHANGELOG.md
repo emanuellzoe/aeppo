@@ -2,6 +2,11 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory` lists what is set to start by itself and checks it for persistence patterns: launch agents and daemons (`~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`), systemd user units and autostart entries, shell startup files (`~/.zshrc`, `~/.bashrc`, `~/.profile` and the like) and the global git config with its `core.hooksPath` hooks. Everything is read as text; nothing is loaded, sourced or run. New rules: `PER001` (downloads code and runs it), `PER002` (alias or function replacing `sudo`/`su`/`passwd`, or `DYLD_INSERT_LIBRARIES`/`LD_PRELOAD`), `PER003` (program in a temporary, Downloads or hidden location), `PER004` (`NODE_OPTIONS --require`, `BASH_ENV`, temporary folder first on `PATH`) and `PER005` (global git hooks or fsmonitor, low).
+- `aeppo watch run` reports startup items that were not there at the previous run, and `--notify` announces them; they do not change the exit code.
+
 ## 0.20.0 (2026-12-08)
 
 - `aeppo inventory` lists the MCP servers configured for AI agents (Claude Code with its per-project servers, Claude Desktop, Cursor, Windsurf, VS Code, Gemini CLI, Kiro and Codex; with `--projects`, also project `.mcp.json` and the like). No server is started. New rules: `MCP001` (started through `npx`/`uvx`/`pnpm dlx`/`pipx run` without an exact version, or from git), `MCP002` (plain http to another host), `MCP003` (secret written in the config; only key names are reported) and `MCP004` (downloads a script and pipes it to a shell). Versions pinned after a package runner are looked up in OSV.dev.
