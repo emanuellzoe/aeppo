@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory` shows what an infostealer would take from this machine: SSH private keys (and whether they have a passphrase), NEAR and Solana key files, the plain-text token files of npm, PyPI, AWS, git, netrc, GitHub CLI, cargo, RubyGems, Kubernetes, Docker, Vercel, Google Cloud and Terraform, tokens in shell startup files, and, with `--projects`, `.env` files. Only places, kinds and counts are reported; no value is ever shown or sent. New rules: `CRED001` (plain-text credential, low), `CRED002` (private key without passphrase or encryption), `CRED003` (credential file readable by other users) and `CRED004` (known token format in a shell startup file).
+
 ## 0.21.0 (2026-12-08)
 
 - `aeppo inventory` lists what is set to start by itself and checks it for persistence patterns: launch agents and daemons (`~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`), systemd user units and autostart entries, shell startup files (`~/.zshrc`, `~/.bashrc`, `~/.profile` and the like) and the global git config with its `core.hooksPath` hooks. Everything is read as text; nothing is loaded, sourced or run. New rules: `PER001` (downloads code and runs it), `PER002` (alias or function replacing `sudo`/`su`/`passwd`, or `DYLD_INSERT_LIBRARIES`/`LD_PRELOAD`), `PER003` (program in a temporary, Downloads or hidden location), `PER004` (`NODE_OPTIONS --require`, `BASH_ENV`, temporary folder first on `PATH`) and `PER005` (global git hooks or fsmonitor, low).
