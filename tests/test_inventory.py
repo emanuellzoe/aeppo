@@ -194,7 +194,25 @@ class InventoryTests(unittest.TestCase):
         source = inventory.Source("npm", "npm global", Path("/opt/homebrew/lib/node_modules"))
         tool = inventory.Tool("npm", "npm", "11.0.0", source.root / "npm", [], {})
         self.assertEqual(inventory.upgrade_command(source, tool), "brew upgrade node")
-        self.assertEqual(inventory.upgrade_command(source._replace(root=Path("/x/lib/node_modules")), tool), "npm install -g npm@latest")
+        self.assertEqual(inventory.upgrade_command(source._replace(root=Path("/x/lib/node_modules")), tool), "npm install -g --prefix /x npm@latest")
+
+    def test_npm_upgrade_names_the_prefix(self):
+        root = self.home / ".nvm" / "versions" / "node" / "v24.0.0" / "lib" / "node_modules"
+        source = inventory.Source("npm", "npm global", root)
+        tool = inventory.Tool("npm", "eslint", "10.0.0", root / "eslint", [], {})
+        self.assertEqual(inventory.upgrade_command(source, tool, self.home), "npm install -g --prefix ~/.nvm/versions/node/v24.0.0 eslint@latest")
+        self.assertEqual(inventory.upgrade_command(source._replace(root=Path("/opt/homebrew/lib/node_modules")), tool), "npm install -g --prefix /opt/homebrew eslint@latest")
+        windows = source._replace(root=Path("/AppData/Roaming/npm/node_modules"))
+        self.assertEqual(inventory.upgrade_command(windows, tool), "npm install -g --prefix /AppData/Roaming/npm eslint@latest")
+
+    def test_pnpm_hash_links_are_read_once(self):
+        root = self.home / "Library" / "pnpm" / "global" / "v11"
+        if hasattr(os, "symlink"):
+            # Link names sort before and after the real folder; it must be read exactly once.
+            os.symlink("abc123", str(root / ("0" * 64)))
+            os.symlink("abc123", str(root / ("f" * 64)))
+        tools = inventory._pnpm_tools(root)
+        self.assertEqual([(tool.name, tool.location.name) for tool in tools], [("demo-deploy", "abc123")])
 
     def test_html_report_when_clear(self):
         with tempfile.TemporaryDirectory() as empty:

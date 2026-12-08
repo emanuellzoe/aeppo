@@ -2,6 +2,11 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory`: the upgrade command for a global npm package names its prefix (`npm install -g --prefix ~/.nvm/versions/node/v24.15.0 eslint@latest`). Plain `npm install -g` installs into the prefix of whichever node comes first on `PATH`, so with both Homebrew and nvm node it upgraded a different copy and the vulnerable one stayed.
+- Fixed: pnpm 11 global installs were counted twice, because pnpm links each install folder from a second, hash-named folder.
+
 ## 0.19.0 (2026-12-06)
 
 - `aeppo inventory` lists Homebrew formulae and casks from their `INSTALL_RECEIPT.json` (`brew` is not run) and notes, at low severity, those installed from a third-party tap or a local formula file (`BREW001`). OSV.dev has no Homebrew ecosystem, so their versions are not looked up.
