@@ -2,7 +2,8 @@
 
 Only metadata files are read: package.json and npm's hidden lockfile, pnpm-lock.yaml, Python
 ``*.dist-info/METADATA``, cargo's ``.crates2.json``, Homebrew's ``INSTALL_RECEIPT.json``, editor
-``extensions.json`` and the MCP server configs of AI agents. No installed tool is ever run, because
+``extensions.json``, the MCP server configs of AI agents, and the places where programs are set to
+start by themselves (launch agents, systemd user units, shell startup files, global git config). No installed tool is ever run, because
 running a tool is exactly what a compromised one wants.
 """
 import datetime
@@ -14,7 +15,7 @@ import urllib.request
 from collections import namedtuple
 from pathlib import Path
 
-from aeppo import lockfiles, mcp, osv, rules_vulns
+from aeppo import lockfiles, mcp, osv, persistence, rules_vulns
 from aeppo.findings import SEVERITY_ORDER, make_finding
 
 Source = namedtuple("Source", "kind label root")
@@ -24,7 +25,10 @@ Tool = namedtuple("Tool", "source name version location packages extra")
 MARKETPLACE_CONTROL_URL = "https://main.vscode-cdn.net/extensions/marketplace.json"
 _MAX_METADATA_BYTES = 256 * 1024
 _EDITORS = ((".vscode", "VS Code"), (".vscode-insiders", "VS Code Insiders"), (".vscode-oss", "VSCodium"), (".cursor", "Cursor"), (".windsurf", "Windsurf"), (".kiro", "Kiro"))
-_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "brew": "Homebrew", "cask": "Homebrew cask", "extensions": "editor extensions", "mcp": "MCP servers", "projects": "project"}
+_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "brew": "Homebrew", "cask": "Homebrew cask", "extensions": "editor extensions", "mcp": "MCP servers", "startup": "startup items", "shell": "shell startup file", "git": "git config", "projects": "project"}
+# Sources that hold no packages, and the word used to count what they hold.
+_NO_PACKAGES = {"extensions", "brew", "cask", "mcp", "startup", "shell", "git"}
+_COUNT_WORD = {"mcp": "configured", "startup": "found", "shell": "read", "git": "read", "projects": "with lockfiles"}
 _HOMEBREW_ROOTS = ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew")
 
 
@@ -88,6 +92,16 @@ def discover(home=None, env=None, system_paths=True):
     for directory, label in _EDITORS:
         sources += [Source("extensions", label + " extensions", root) for root in _existing([home / directory / "extensions"])]
     sources += [Source("mcp", agent + " MCP servers", path) for agent, path in mcp.user_configs(home, env)]
+
+    startup = [("LaunchAgents", home / "Library" / "LaunchAgents"), ("systemd user units", Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "systemd" / "user"),
+               ("autostart entries", Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "autostart")]
+    if system_paths:
+        startup += [("LaunchAgents (all users)", Path("/Library/LaunchAgents")), ("LaunchDaemons", Path("/Library/LaunchDaemons"))]
+    sources += [Source("startup", label, root) for label, root in startup if root.is_dir()]
+    shell_roots = [home] + ([Path(env["ZDOTDIR"])] if env.get("ZDOTDIR") and Path(env["ZDOTDIR"]) != home else [])
+    sources += [Source("shell", "shell startup files", root) for root in shell_roots if any((root / name).is_file() for name in persistence.SHELL_FILES)]
+    if any((home / name).is_file() for name in persistence.GIT_FILES):
+        sources.append(Source("git", "global git config", home))
     return sources
 
 
@@ -329,12 +343,41 @@ def _mcp_tools(root, home=None):
     return tools
 
 
+def _startup_tools(root, home=None):
+    home = Path(home) if home else Path.home()
+    show = lambda path: display(path, home)  # noqa: E731
+    items = persistence.launch_items(root, home, show) + persistence.systemd_units(root, home, show)
+    return [Tool("startup", name, "", path, [], {"notes": notes, "runs": describe}) for name, path, describe, notes in items]
+
+
+def _shell_tools(root, home=None):
+    tools = []
+    for name in persistence.SHELL_FILES:
+        path = root / name
+        if path.is_file():
+            tools.append(Tool("shell", name, "", path, [], {"notes": persistence.shell_notes(path, name)}))
+    return tools
+
+
+def _git_tools(root, home=None):
+    home = Path(home) if home else Path.home()
+    tools = []
+    for name in persistence.GIT_FILES:
+        path = root / name
+        if path.is_file():
+            tools.append(Tool("git", name, "", path, [], {"notes": persistence.git_notes(path, name, home)}))
+    return tools
+
+
+_HOME_READERS = {"mcp": _mcp_tools, "startup": _startup_tools, "shell": _shell_tools, "git": _git_tools}
+
+
 def collect(sources, errors=None, home=None):
     """Return [(Source, [Tool])] for every source."""
     inventory = []
     for source in sources:
         try:
-            tools = _mcp_tools(source.root, home) if source.kind == "mcp" else _READERS[source.kind](source.root)
+            tools = _HOME_READERS[source.kind](source.root, home) if source.kind in _HOME_READERS else _READERS[source.kind](source.root)
         except OSError as error:
             if errors is not None:
                 errors.append("{}: {}".format(display(source.root), error.strerror or error))
@@ -366,7 +409,7 @@ def fetch_malicious_extensions(fetch=None):
 
 def tool_label(source, tool, home=None):
     """Name a tool and where it is installed: the same tool can be installed in several places."""
-    kind = _KINDS[source.kind] if source.kind not in {"extensions", "mcp"} else source.label
+    kind = _KINDS[source.kind] if source.kind not in {"extensions", "mcp", "startup"} else source.label
     return "{} {} ({})".format(kind, tool.name, display(tool.location, home))
 
 
@@ -394,7 +437,7 @@ def upgrade_command(source, tool, home=None):
 
 _UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}", "cargo": "cargo install --locked {}"}
 # Findings whose recommendation is shown in place of an upgrade command.
-_NOTE_RULES = {"EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004"}
+_NOTE_RULES = {"EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004", "PER001", "PER002", "PER003", "PER004", "PER005"}
 
 
 def tool_rows(inventory, found, home=None):
@@ -427,8 +470,9 @@ def findings(inventory, results=None, malicious=None, details=None, home=None):
             label = tool_label(source, tool, home)
             entries.extend((label, None, package) for package in tool.packages)
             location = display(tool.location, home)
-            for rule_id, message in tool.extra.get("notes", []) if source.kind == "mcp" else []:
-                found.append(make_finding(label, 1, rule_id, message))
+            for note in tool.extra.get("notes", []):
+                rule_id, message, line = (tuple(note) + (1,))[:3]
+                found.append(make_finding(label, line, rule_id, message))
             if source.kind in {"brew", "cask"} and tool.extra.get("receipt") and not _official_tap(tool.extra.get("tap")):
                 tap = tool.extra.get("tap")
                 origin = "the third-party tap {}".format(tap) if isinstance(tap, str) and tap else "a local or unknown formula file, not a tap"
@@ -468,8 +512,8 @@ _EXIT = {"danger": 3, "review": 1, "clear": 0}
 
 
 def _version_text(source, tool):
-    """" 1.2.3" after a tool's name; nothing for projects and for MCP servers without a pinned version."""
-    if source.kind == "projects" or (source.kind == "mcp" and not tool.version):
+    """" 1.2.3" after a tool's name; nothing for projects, startup items, config files and MCP servers without a pinned version."""
+    if source.kind in {"projects", "startup", "shell", "git"} or (source.kind == "mcp" and not tool.version):
         return ""
     return " " + (tool.version or "?")
 
@@ -478,11 +522,11 @@ def _text_report(inventory, found, details, level, checked, home, show_details=F
     lines = ["aeppo inventory", "", "Installed:"]
     for source, tools in inventory:
         package_count = len({(p.ecosystem, p.name, p.version) for tool in tools for p in tool.packages})
-        extra = ", {} package version(s)".format(package_count) if source.kind not in {"extensions", "brew", "cask", "mcp"} else ""
+        extra = ", {} package version(s)".format(package_count) if source.kind not in _NO_PACKAGES else ""
         if source.kind == "projects":
             lines.append("  projects ({}): {} with lockfiles{}".format(display(source.root, home), len(tools), extra))
             continue
-        lines.append("  {} ({}): {} {}{}".format(source.label, display(source.root, home), len(tools), "configured" if source.kind == "mcp" else "installed", extra))
+        lines.append("  {} ({}): {} {}{}".format(source.label, display(source.root, home), len(tools), _COUNT_WORD.get(source.kind, "installed"), extra))
     if not inventory:
         lines.append("  No global npm/pnpm packages, pipx apps, cargo crates, Homebrew formulae or editor extensions were found in the usual places.")
     lines += ["", _VERDICT_TEXT[level]]
@@ -556,8 +600,8 @@ def _html_report(inventory, found, details, level, checked, home):
         items = [item for tool in tools for item in by_tool.get(id(tool), [])]
         worst = report_html._worst(items)
         packages = len({(p.ecosystem, p.name, p.version) for tool in tools for p in tool.packages})
-        count = "{} {}".format(len(tools), "with lockfiles" if source.kind == "projects" else "configured" if source.kind == "mcp" else "installed")
-        if source.kind not in {"extensions", "brew", "cask", "mcp"}:
+        count = "{} {}".format(len(tools), _COUNT_WORD.get(source.kind, "installed"))
+        if source.kind not in _NO_PACKAGES:
             count += " · {} package version(s)".format(packages)
         status = "{} with issues ({})".format(sum(1 for tool in tools if id(tool) in by_tool), _counts(items)) if items else "no known issues"
         parts.append('<div class="card s-{}"><h3>{}</h3><div class="n mono">{}</div><p>{}</p><p class="muted">{}</p></div>'.format(
@@ -599,7 +643,7 @@ def _html_report(inventory, found, details, level, checked, home):
             worst = report_html._worst(items)
             dot = "t-high" if worst == "high" else "t-medium" if worst else "t-clean"
             version = _version_text(source, tool)
-            runs = ' <span class="muted mono">{}</span>'.format(_e(tool.extra["runs"])) if source.kind == "mcp" and tool.extra.get("runs") else ""
+            runs = ' <span class="muted mono">{}</span>'.format(_e(tool.extra["runs"])) if tool.extra.get("runs") else ""
             listing.append('<li class="{}"><span class="dot"></span><span class="mono">{}</span>{}{}</li>'.format(dot, _e(tool.name + version), runs, " " + _e(_counts(items)) if items else ""))
         parts.append('<details class="tree-block"><summary><strong>{}</strong> <span class="muted mono">{}</span> <span class="muted">({})</span></summary><ul class="installed">{}</ul></details>'.format(
             _e(source.label), _e(display(source.root, home)), len(tools), "".join(listing)))
@@ -617,7 +661,7 @@ def _json_report(inventory, found, level, checked, home):
             "kind": source.kind,
             "label": source.label,
             "location": display(source.root, home),
-            "installed": [dict({"name": tool.name, "version": tool.version, "packages": len(tool.packages)}, **({"runs": tool.extra.get("runs", "")} if source.kind == "mcp" else {})) for tool in tools],
+            "installed": [dict({"name": tool.name, "version": tool.version, "packages": len(tool.packages)}, **({"runs": tool.extra["runs"]} if tool.extra.get("runs") else {})) for tool in tools],
         } for source, tools in inventory],
         "findings": [{"rule_id": item.rule_id, "severity": item.severity, "where": item.path, "message": item.message, "recommendation": item.recommendation} for item in found],
     }, indent=2)

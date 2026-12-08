@@ -62,6 +62,33 @@ class WatchRunTests(unittest.TestCase):
         history = [json.loads(line) for line in (self.state / "history.jsonl").read_text().splitlines()]
         self.assertEqual([(entry["new"], entry["fixed"], entry["first"]) for entry in history], [(0, 0, True), (0, 0, False), (1, 0, False), (0, 1, False)])
 
+    def test_reports_new_startup_items(self):
+        agents = self.fake.home / "Library" / "LaunchAgents"
+        agents.mkdir(parents=True)
+        (agents / "com.example.old.plist").write_bytes(plistlib.dumps({"Label": "com.example.old", "Program": "/Applications/Old.app/Contents/MacOS/Old"}))
+        self.check([])
+        code, text = self.check([])
+        self.assertNotIn("startup item", text)
+        (agents / "com.example.new.plist").write_bytes(plistlib.dumps({"Label": "com.example.new", "ProgramArguments": ["/Applications/New.app/Contents/MacOS/New", "--bg"]}))
+        code, text = self.check([])
+        self.assertEqual(code, 0)  # a new item alone does not change the exit code
+        self.assertIn("1 new startup item(s) since", text)
+        self.assertIn("  LaunchAgents com.example.new (~/Library/LaunchAgents/com.example.new.plist): /Applications/New.app/Contents/MacOS/New --bg", text)
+        self.assertEqual(self.notes, [("aeppo: new startup item", "1 new startup item(s): LaunchAgents com.example.new (~/Library/LaunchAgents/com.example.new.plist)")])
+        history = [json.loads(line) for line in (self.state / "history.jsonl").read_text().splitlines()]
+        self.assertEqual([entry["new_startup"] for entry in history], [0, 0, 1])
+
+    def test_state_from_an_older_version_is_a_baseline_for_startup_items(self):
+        self.check([])
+        state = json.loads((self.state / "last.json").read_text())
+        del state["startup"]
+        (self.state / "last.json").write_text(json.dumps(state))
+        agents = self.fake.home / "Library" / "LaunchAgents"
+        agents.mkdir(parents=True)
+        (agents / "com.example.new.plist").write_bytes(plistlib.dumps({"Label": "com.example.new", "Program": "/Applications/New.app/Contents/MacOS/New"}))
+        _code, text = self.check([])
+        self.assertNotIn("startup item", text)
+
     def test_no_notification_without_notify(self):
         self.check([])
         self.check([("npm", "undici", "5.28.4")], notify=False)

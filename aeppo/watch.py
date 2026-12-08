@@ -82,11 +82,16 @@ def run(projects=(), offline=False, notify=False, state=None, home=None, env=Non
     previous = _load(state / "last.json")
     new_keys = [] if previous is None else sorted(set(current) - set(previous["findings"]), key=lambda key: (-SEVERITY_ORDER.get(current[key]["severity"], 1), key))
     fixed = 0 if previous is None else len(set(previous["findings"]) - set(current))
+    # Programs set to start by themselves: a new one is reported even when it has no finding,
+    # because that is how malware stays on a machine. State from older versions has no list yet.
+    startup = {inventory.tool_label(source, tool, home): tool.extra.get("runs", "") for source, tools in result.inventory if source.kind == "startup" for tool in tools}
+    previous_startup = previous.get("startup") if previous else None
+    new_startup = sorted(set(startup) - set(previous_startup)) if isinstance(previous_startup, dict) else []
     when = _now()
     try:
-        _write_atomic(state / "last.json", json.dumps({"time": when, "verdict": result.level, "findings": current}, indent=1))
+        _write_atomic(state / "last.json", json.dumps({"time": when, "verdict": result.level, "findings": current, "startup": startup}, indent=1))
         with open(str(state / "history.jsonl"), "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"time": when, "verdict": result.level, "total": len(current), "new": len(new_keys), "fixed": fixed, "first": previous is None}) + "\n")
+            handle.write(json.dumps({"time": when, "verdict": result.level, "total": len(current), "new": len(new_keys), "fixed": fixed, "new_startup": len(new_startup), "first": previous is None}) + "\n")
     except OSError as error:
         print("aeppo: cannot write watch state in {}: {}".format(inventory.display(state, home), error.strerror or error), file=sys.stderr)
         return 2
@@ -102,6 +107,9 @@ def run(projects=(), offline=False, notify=False, state=None, home=None, env=Non
         for key in new_keys:
             item = current[key]
             lines.append("  [{}|{}] {}: {}".format(item["rule_id"], item["severity"], item["where"], item["message"]))
+    if new_startup:
+        lines.append("{} new startup item(s) since {}; check that you installed them:".format(len(new_startup), previous.get("time", "the last check")))
+        lines += ["  {}{}".format(label, ": " + startup[label] if startup[label] else "") for label in new_startup]
     print("\n".join(lines))
 
     new_findings = [finding for finding in result.found if _key(finding) in set(new_keys)]
@@ -110,6 +118,9 @@ def run(projects=(), offline=False, notify=False, state=None, home=None, env=Non
         first = current[new_keys[0]]
         message = "{} new finding(s). {}: {}".format(len(new_keys), first["where"], first["message"])
         (notifier or notify_macos)("aeppo: {}".format(level.upper()), message)
+    elif notify and new_startup:
+        message = "{} new startup item(s): {}".format(len(new_startup), new_startup[0])
+        (notifier or notify_macos)("aeppo: new startup item", message)
     return _EXIT[level]
 
 
@@ -189,5 +200,7 @@ def status(home=None, env=None, platform=None, limit=10):
     print("Last {} check(s):".format(min(limit, len(entries))))
     for entry in entries[-limit:]:
         label = "first check" if entry.get("first") else "{} new, {} fixed".format(entry.get("new", 0), entry.get("fixed", 0))
+        if entry.get("new_startup"):
+            label += ", {} new startup item(s)".format(entry["new_startup"])
         print("  {}  {:<6}  {} finding(s), {}".format(entry.get("time", "?"), str(entry.get("verdict", "?")).upper(), entry.get("total", 0), label))
     return 0
