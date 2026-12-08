@@ -171,7 +171,7 @@ The page is safe to open even when the repository is hostile: every value from t
 ## Checking what is already installed
 
 ```sh
-aeppo inventory              # global packages, Homebrew, editor extensions, MCP servers and what starts by itself
+aeppo inventory              # global packages, Homebrew, editor extensions, MCP servers, what starts by itself, credentials on disk
 aeppo inventory --details    # every advisory and the package that has it
 aeppo inventory --projects ~/code   # also every project folder in ~/code, from its lockfiles
 aeppo inventory --offline    # only list what is installed; no lookups
@@ -193,11 +193,12 @@ aeppo inventory --format html --output inventory.html   # visual report, open it
 | Startup items | launchd plists in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`; systemd user units (`~/.config/systemd/user`) and XDG autostart entries (`~/.config/autostart`). Nothing is loaded |
 | Shell startup files | `~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.zlogin`, `~/.zlogout`, `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.profile`, fish's `config.fish` (and `ZDOTDIR`); read as text, never sourced |
 | Global git config | `~/.gitconfig` and `~/.config/git/config`, and the hooks in the folder `core.hooksPath` names |
+| Credentials on disk | SSH private keys in `~/.ssh` (is there a passphrase?), NEAR (`~/.near-credentials`) and Solana (`~/.config/solana`) keys, and the token files of npm, PyPI, AWS, git (`~/.git-credentials`), netrc, GitHub CLI, cargo, RubyGems, Kubernetes, Docker, Vercel, Google Cloud and Terraform; tokens written in shell startup files; with `--projects`, `.env` files at the top of each project. Only where they are, what kind and how many are reported, never a value |
 | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
 
 The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (for a project, the packages to upgrade and the version that fixes them) (`npm install -g --prefix PREFIX NAME@latest`, naming the npm prefix that holds this copy so the upgrade lands there even when another node is first on `PATH`; `pnpm add -g NAME@latest`, `pipx upgrade NAME`, `cargo install --locked NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. `--format html` writes a self-contained page with the same safeguards as the `check` report (no JavaScript, a strict Content-Security-Policy, everything escaped): the verdict, a card per source, each tool with issues with its upgrade command and a table of vulnerable packages linked to OSV.dev, and the full list of what is installed. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
 
-Only package names, ecosystems and versions are sent to OSV.dev. Values of environment variables and headers in MCP configs are never shown or sent; MCP003 names only the keys. Editor extensions are compared with the list of malicious extensions that Microsoft publishes for VS Code (`https://main.vscode-cdn.net/extensions/marketplace.json`, downloaded without sending anything about this machine). `--offline` does neither.
+Only package names, ecosystems and versions are sent to OSV.dev. Credential values are never read into a report: aeppo reports where a credential is, its kind and a count. Values of environment variables and headers in MCP configs are never shown or sent; MCP003 names only the keys. Editor extensions are compared with the list of malicious extensions that Microsoft publishes for VS Code (`https://main.vscode-cdn.net/extensions/marketplace.json`, downloaded without sending anything about this machine). `--offline` does neither.
 
 | Rule | What it reports |
 |---|---|
@@ -213,6 +214,10 @@ Only package names, ecosystems and versions are sent to OSV.dev. Values of envir
 | `PER003` | Launch item or startup entry whose program is in a temporary or shared folder, `~/Downloads`, `~/Library/Caches`, or is a hidden file (medium) |
 | `PER004` | Shell startup file that sets `NODE_OPTIONS` to `--require`/`--import` a module, sets `BASH_ENV`, or puts a temporary folder first on `PATH` (medium) |
 | `PER005` | Global git config with `core.hooksPath` or a `core.fsmonitor` command, which run in every repository (low) |
+| `CRED001` | Credential stored in plain text in a known file, a secret-looking value in a shell startup file, or secret-looking values in a project `.env` (low: this is what an infostealer copies) |
+| `CRED002` | Private key without a passphrase or encryption: SSH keys, Solana keypairs, NEAR mainnet keys (medium) |
+| `CRED003` | Credential file readable by other users of the machine (medium) |
+| `CRED004` | Token of a known format (GitHub, AWS, OpenAI, Anthropic, Stripe, Slack, Google) written in a shell startup file (medium) |
 
 ### Watching for new issues
 

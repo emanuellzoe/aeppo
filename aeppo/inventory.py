@@ -3,7 +3,8 @@
 Only metadata files are read: package.json and npm's hidden lockfile, pnpm-lock.yaml, Python
 ``*.dist-info/METADATA``, cargo's ``.crates2.json``, Homebrew's ``INSTALL_RECEIPT.json``, editor
 ``extensions.json``, the MCP server configs of AI agents, and the places where programs are set to
-start by themselves (launch agents, systemd user units, shell startup files, global git config). No installed tool is ever run, because
+start by themselves (launch agents, systemd user units, shell startup files, global git config).
+Credential files are checked for what they hold (kind and count), never for the values. No installed tool is ever run, because
 running a tool is exactly what a compromised one wants.
 """
 import datetime
@@ -15,7 +16,7 @@ import urllib.request
 from collections import namedtuple
 from pathlib import Path
 
-from aeppo import lockfiles, mcp, osv, persistence, rules_vulns
+from aeppo import credentials, lockfiles, mcp, osv, persistence, rules_vulns
 from aeppo.findings import SEVERITY_ORDER, make_finding
 
 Source = namedtuple("Source", "kind label root")
@@ -25,10 +26,10 @@ Tool = namedtuple("Tool", "source name version location packages extra")
 MARKETPLACE_CONTROL_URL = "https://main.vscode-cdn.net/extensions/marketplace.json"
 _MAX_METADATA_BYTES = 256 * 1024
 _EDITORS = ((".vscode", "VS Code"), (".vscode-insiders", "VS Code Insiders"), (".vscode-oss", "VSCodium"), (".cursor", "Cursor"), (".windsurf", "Windsurf"), (".kiro", "Kiro"))
-_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "brew": "Homebrew", "cask": "Homebrew cask", "extensions": "editor extensions", "mcp": "MCP servers", "startup": "startup items", "shell": "shell startup file", "git": "git config", "projects": "project"}
+_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "brew": "Homebrew", "cask": "Homebrew cask", "extensions": "editor extensions", "mcp": "MCP servers", "startup": "startup items", "shell": "shell startup file", "git": "git config", "credentials": "credentials", "envfiles": "env file", "projects": "project"}
 # Sources that hold no packages, and the word used to count what they hold.
-_NO_PACKAGES = {"extensions", "brew", "cask", "mcp", "startup", "shell", "git"}
-_COUNT_WORD = {"mcp": "configured", "startup": "found", "shell": "read", "git": "read", "projects": "with lockfiles"}
+_NO_PACKAGES = {"extensions", "brew", "cask", "mcp", "startup", "shell", "git", "credentials", "envfiles"}
+_COUNT_WORD = {"mcp": "configured", "startup": "found", "shell": "read", "git": "read", "credentials": "found", "envfiles": "with secrets", "projects": "with lockfiles"}
 _HOMEBREW_ROOTS = ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew")
 
 
@@ -102,6 +103,8 @@ def discover(home=None, env=None, system_paths=True):
     sources += [Source("shell", "shell startup files", root) for root in shell_roots if any((root / name).is_file() for name in persistence.SHELL_FILES)]
     if any((home / name).is_file() for name in persistence.GIT_FILES):
         sources.append(Source("git", "global git config", home))
+    if credentials.present(home, env):
+        sources.append(Source("credentials", "credentials on disk", home))
     return sources
 
 
@@ -369,15 +372,30 @@ def _git_tools(root, home=None):
     return tools
 
 
-_HOME_READERS = {"mcp": _mcp_tools, "startup": _startup_tools, "shell": _shell_tools, "git": _git_tools}
+def _credential_tools(root, home=None, env=None):
+    show = lambda path: display(path, home)  # noqa: E731
+    return [Tool("credentials", item.name, "", item.path, [], {"notes": item.notes}) for item in credentials.scan(root, os.environ if env is None else env, show)]
 
 
-def collect(sources, errors=None, home=None):
+def _envfile_tools(root, home=None):
+    show = lambda path: display(path, home)  # noqa: E731
+    return [Tool("envfiles", item.name, "", item.path, [], {"notes": item.notes}) for item in credentials.env_files(root, show)]
+
+
+_HOME_READERS = {"mcp": _mcp_tools, "startup": _startup_tools, "shell": _shell_tools, "git": _git_tools, "credentials": _credential_tools, "envfiles": _envfile_tools}
+
+
+def collect(sources, errors=None, home=None, env=None):
     """Return [(Source, [Tool])] for every source."""
     inventory = []
     for source in sources:
         try:
-            tools = _HOME_READERS[source.kind](source.root, home) if source.kind in _HOME_READERS else _READERS[source.kind](source.root)
+            if source.kind == "credentials":
+                tools = _credential_tools(source.root, home, env)
+            elif source.kind in _HOME_READERS:
+                tools = _HOME_READERS[source.kind](source.root, home)
+            else:
+                tools = _READERS[source.kind](source.root)
         except OSError as error:
             if errors is not None:
                 errors.append("{}: {}".format(display(source.root), error.strerror or error))
@@ -437,7 +455,7 @@ def upgrade_command(source, tool, home=None):
 
 _UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}", "cargo": "cargo install --locked {}"}
 # Findings whose recommendation is shown in place of an upgrade command.
-_NOTE_RULES = {"EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004", "PER001", "PER002", "PER003", "PER004", "PER005"}
+_NOTE_RULES = {"EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004", "PER001", "PER002", "PER003", "PER004", "PER005", "CRED001", "CRED002", "CRED003", "CRED004"}
 
 
 def tool_rows(inventory, found, home=None):
@@ -513,7 +531,7 @@ _EXIT = {"danger": 3, "review": 1, "clear": 0}
 
 def _version_text(source, tool):
     """" 1.2.3" after a tool's name; nothing for projects, startup items, config files and MCP servers without a pinned version."""
-    if source.kind in {"projects", "startup", "shell", "git"} or (source.kind == "mcp" and not tool.version):
+    if source.kind in {"projects", "startup", "shell", "git", "credentials", "envfiles"} or (source.kind == "mcp" and not tool.version):
         return ""
     return " " + (tool.version or "?")
 
@@ -689,7 +707,9 @@ def evaluate(offline=False, projects=(), home=None, env=None, system_paths=True,
         sources.append(Source("projects", "project", root))
         for folder in [root] + sorted(path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")):
             sources += [Source("mcp", "project MCP servers", path) for path in mcp.project_configs(folder)]
-    inventory = collect(sources, errors, home)
+            if credentials.env_files(folder, str):
+                sources.append(Source("envfiles", "project .env files", folder))
+    inventory = collect(sources, errors, home, env)
     for message in errors:
         note("aeppo: warning: skipped {}".format(message))
     details = {}
