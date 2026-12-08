@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.19.1 (2026-12-08)
 
 - `aeppo inventory`: the upgrade command for a global npm package names its prefix (`npm install -g --prefix ~/.nvm/versions/node/v24.15.0 eslint@latest`). Plain `npm install -g` installs into the prefix of whichever node comes first on `PATH`, so with both Homebrew and nvm node it upgraded a different copy and the vulnerable one stayed.
 - Fixed: pnpm 11 global installs were counted twice, because pnpm links each install folder from a second, hash-named folder.
