@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.20.0 (2026-12-08)
 
 - `aeppo inventory` lists the MCP servers configured for AI agents (Claude Code with its per-project servers, Claude Desktop, Cursor, Windsurf, VS Code, Gemini CLI, Kiro and Codex; with `--projects`, also project `.mcp.json` and the like). No server is started. New rules: `MCP001` (started through `npx`/`uvx`/`pnpm dlx`/`pipx run` without an exact version, or from git), `MCP002` (plain http to another host), `MCP003` (secret written in the config; only key names are reported) and `MCP004` (downloads a script and pipes it to a shell). Versions pinned after a package runner are looked up in OSV.dev.
 
