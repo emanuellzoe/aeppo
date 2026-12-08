@@ -171,7 +171,7 @@ The page is safe to open even when the repository is hostile: every value from t
 ## Checking what is already installed
 
 ```sh
-aeppo inventory              # global npm/pnpm packages, pipx apps, cargo crates, Homebrew and editor extensions
+aeppo inventory              # global npm/pnpm packages, pipx apps, cargo crates, Homebrew, editor extensions and MCP servers
 aeppo inventory --details    # every advisory and the package that has it
 aeppo inventory --projects ~/code   # also every project folder in ~/code, from its lockfiles
 aeppo inventory --offline    # only list what is installed; no lookups
@@ -189,17 +189,22 @@ aeppo inventory --format html --output inventory.html   # visual report, open it
 | `cargo install` crates | cargo's own record, `.crates2.json` (`CARGO_HOME`); only crates.io releases are looked up, and cargo keeps no record of their dependencies |
 | Homebrew formulae and casks | `INSTALL_RECEIPT.json` in the Cellar and Caskroom (`HOMEBREW_PREFIX`, `/opt/homebrew`, `/usr/local`, Linuxbrew); listed, not looked up (OSV.dev has no Homebrew ecosystem), and checked for where they came from |
 | Projects (`--projects DIR`) | Every lockfile `aeppo scan --osv` reads, in each folder of `DIR` (or in `DIR` itself when it has a lockfile at its top); `node_modules`, virtual environments and hidden folders are skipped |
+| MCP servers of AI agents | `~/.claude.json` (including its per-project servers), Claude Desktop's `claude_desktop_config.json`, `~/.cursor/mcp.json`, Windsurf's `mcp_config.json`, VS Code's user `mcp.json`, `~/.gemini/settings.json`, `~/.kiro/settings/mcp.json` and `~/.codex/config.toml`; with `--projects`, also `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and the like in each project. No server is started. A version pinned after `npx`, `uvx`, `pnpm dlx` or `pipx run` is looked up in OSV.dev |
 | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
 
 The report gives one line per installed tool with known issues, worst first, with where it is installed and the command that upgrades it (for a project, the packages to upgrade and the version that fixes them) (`npm install -g --prefix PREFIX NAME@latest`, naming the npm prefix that holds this copy so the upgrade lands there even when another node is first on `PATH`; `pnpm add -g NAME@latest`, `pipx upgrade NAME`, `cargo install --locked NAME`, or `brew upgrade node` for the npm that ships with Homebrew's node). Paths under your home directory are shown as `~`. `--format html` writes a self-contained page with the same safeguards as the `check` report (no JavaScript, a strict Content-Security-Policy, everything escaped): the verdict, a card per source, each tool with issues with its upgrade command and a table of vulnerable packages linked to OSV.dev, and the full list of what is installed. The verdict and exit code follow `aeppo check`: `DANGER` (3) for a malicious package or extension, `REVIEW` (1) for medium or high advisories or an extension installed from a `.vsix` file, `NO KNOWN ISSUES` (0), and 2 when OSV.dev cannot be reached.
 
-Only package names, ecosystems and versions are sent to OSV.dev. Editor extensions are compared with the list of malicious extensions that Microsoft publishes for VS Code (`https://main.vscode-cdn.net/extensions/marketplace.json`, downloaded without sending anything about this machine). `--offline` does neither.
+Only package names, ecosystems and versions are sent to OSV.dev. Values of environment variables and headers in MCP configs are never shown or sent; MCP003 names only the keys. Editor extensions are compared with the list of malicious extensions that Microsoft publishes for VS Code (`https://main.vscode-cdn.net/extensions/marketplace.json`, downloaded without sending anything about this machine). `--offline` does neither.
 
 | Rule | What it reports |
 |---|---|
 | `EXT001` | Installed editor extension on the marketplace's malicious list |
 | `EXT002` | Editor extension installed from a `.vsix` file rather than the marketplace |
 | `BREW001` | Homebrew formula or cask installed from a third-party tap or a local formula file (low: third-party taps are not reviewed by Homebrew's maintainers) |
+| `MCP001` | MCP server started through `npx`, `bunx`, `pnpm dlx`, `uvx` or `pipx run` without an exact version, or from a git URL: each start of the agent can download and run a new release (medium) |
+| `MCP002` | MCP server reached over plain `http://` on another host (medium) |
+| `MCP003` | MCP server config with a secret written in it, such as an `env` or header value named like a token or key (low; only the key names are reported) |
+| `MCP004` | MCP server that runs a shell command downloading a script and piping it to a shell (high) |
 
 ### Watching for new issues
 
