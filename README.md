@@ -50,6 +50,7 @@ aeppo scan PATH --disable GHA003 --disable SH005
 aeppo scan app.py scripts/deploy.sh   # several files or directories at once
 aeppo scan PATH --osv                 # also check lockfile dependencies in OSV.dev
 aeppo check owner/repo                # vet a GitHub repository before trying it (see below)
+aeppo try ./project                   # run its install in a Docker sandbox with decoy credentials (see below)
 ```
 
 aeppo scans `.py`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.go`, `.rs`, `.java`, `.kt`, `.kts`, `.php`, `.phtml`, `.rb`, `.rake`, `.gemspec`, `Gemfile`, `Rakefile`, shell scripts (`.sh`, `.bash`, `.zsh`, `.ksh`, `.ps1`, `.envrc`, and extensionless files with a shell shebang), files that run automatically when a repository is opened, built or installed (`.vscode/tasks.json`, `devcontainer.json`, `Dockerfile`/`Containerfile`, `build.rs`, `composer.json`, Gradle and Maven builds, MSBuild project files, `//go:generate` in `.go` files), GitHub Actions workflows (`.github/workflows/*.yml`) and `action.yml` files, Markdown (`.md`, `.markdown`, `.mdx`; secret rules only), `.yaml`, `.yml`, `.toml`, `.json`, `.ini`, `.cfg`, `.env` and any `.env.*` file (such as `.env.local` or `.env.staging`), `requirements.txt`, and `package.json`. It skips hidden directories and common generated/vendor directories without descending into them. `--exclude` accepts a relative path glob and may be repeated. Files larger than 1 MiB are skipped by default; override the limit with `--max-file-size BYTES`. A file that cannot be read is skipped with a warning on standard error instead of stopping the scan.
@@ -231,6 +232,34 @@ aeppo watch uninstall                  # remove the schedule; the history is kep
 `aeppo watch run` runs the same checks as `aeppo inventory`, keeps the result in a per-user folder (`~/Library/Application Support/aeppo/watch` on macOS, `$XDG_STATE_HOME/aeppo/watch` elsewhere, or `AEPPO_STATE_DIR`), and prints only the findings that are new since the previous run, plus how many were fixed. It also lists startup items (launch agents and daemons, systemd user units, autostart entries) that were not there at the previous run, even when they have no finding, because a new one is how software, wanted or not, makes itself start again; with `--notify` they are announced too. They do not change the exit code. The first run records the current findings as the starting point. Its exit code reflects the new findings only (3, 1 or 0). With `--notify`, a new finding of medium severity or above shows a macOS notification; its text is passed to `osascript` as arguments, never as script code.
 
 `aeppo watch install` is the only command that changes your system's schedule, and only when you run it: it writes `~/Library/LaunchAgents/dev.aeppo.watch.plist`, which runs `python -I -m aeppo watch run --notify` daily from aeppo's state folder (isolated mode, so nothing from another working directory is imported), with its output in `watch.log` there. On other systems it prints a cron line to add yourself and changes nothing.
+
+## Trying a project in a sandbox
+
+```sh
+aeppo try ./project                  # run its install (npm or Python) in a throwaway container and report what it did
+aeppo try ./project --cmd "npm test" # run something else instead of the install
+aeppo try ./project --format json --timeout 120
+```
+
+`aeppo try` needs Docker (Docker Desktop on macOS and Windows). It is the dynamic counterpart of `aeppo check`: instead of reading the code, it runs the install where nothing is at stake and watches it.
+
+1. **Fetch, network on, nothing from the project runs.** The project folder is mounted read-only and copied into a Docker volume, and its dependencies are downloaded with scripts disabled: `npm install --ignore-scripts` (the project's `.npmrc` is set aside), or `pip download --only-binary=:all:` for the plain `name==version` requirements of `pyproject.toml` and `requirements*.txt` (local paths, URLs and git links are left to the next step).
+2. **Run, network off.** A second container with `--network none` and no host folder runs the install scripts (`npm rebuild` and `prepare`, or `pip install --no-index .`) or your `--cmd`, as an unprivileged user, under `strace` started as root, so the traced code can neither read nor change the trace. Decoy credentials with fresh random values wait in the home folder (AWS, SSH key, Solana and NEAR wallets, GitHub CLI, browser passwords) and in the environment (`NPM_TOKEN`, `GITHUB_TOKEN`). DNS queries go to a resolver that never answers, so the names the code tried to reach are still recorded.
+3. **Report.** Which decoys were read or sent (also as a 12-character piece or base64), which hosts and addresses it tried and which package's install script tried them, which download tools it ran, which startup files it changed and the lines it added to them (from the trace and `docker diff`), and the last lines of its output with terminal control characters removed. Both containers and the volume are removed afterwards unless you pass `--keep`.
+
+| Rule | What it reports |
+|---|---|
+| `TRY001` | A decoy credential file was read (high, `DANGER`) |
+| `TRY002` | A decoy value appeared in network traffic or a command line (high, `DANGER`) |
+| `TRY003` | A DNS lookup or connection was attempted while the network was off (medium) |
+| `TRY004` | `curl`, `wget`, `nc`, `base64` and similar tools, or a download-and-run command, were run (medium) |
+| `TRY005` | A shell startup file, `~/.ssh/authorized_keys`, `~/.gitconfig` or a file in `/etc` was changed (medium) |
+| `TRY006` | A credential folder (`~/.ssh`, `~/.aws`, wallet folders) was listed (medium) |
+| `TRY007` | A file the install wrote in `/tmp` was made executable (medium) |
+
+The verdict is `DANGER` (exit code 3) for `TRY001` and `TRY002`, `REVIEW` (1) for any other medium finding, `NOTHING SUSPICIOUS SEEN` (0) otherwise, and 2 when it could not run. The sandbox image (`aeppo-try:<hash>`, Node.js 22 and Python 3 on Debian, about 460 MB) is built on first use from a base image pinned by digest.
+
+What it cannot see: code that waits, checks the date, or notices the container and stays quiet; harm that needs the network to unfold; and anything that happens only when the project's code is used later rather than installed. A clean run lowers the risk, it does not remove it.
 
 ## Known-vulnerable and malicious dependencies
 
@@ -422,7 +451,7 @@ During directory traversal, aeppo enters `.github/workflows`, `.vscode` (only `t
 
 ## Security limitations
 
-- Scanning is static and limited to the source and configuration formats listed above; target code and dependency scripts are not executed.
+- Scanning is static and limited to the source and configuration formats listed above; target code and dependency scripts are not executed (except by `aeppo try`, inside a container).
 - Python rules follow import aliases, `__import__`, `importlib.import_module`, and `getattr` with literal names within a single file only. Calls reached through variables, wrappers, or names built at runtime are not detected.
 - Names assembled at runtime, such as `globalThis['ev' + 'al']`, are out of reach for pattern-based rules. aeppo is a review aid, not a reliable detector of deliberately obfuscated backdoors.
 - JavaScript, TypeScript, and secret rules are regular expressions and can miss obfuscated variants or produce false positives.
@@ -431,7 +460,7 @@ During directory traversal, aeppo enters `.github/workflows`, `.vscode` (only `t
 - Go, Rust, Java/Kotlin, PHP and Ruby rules are lexer-based patterns, not type-aware analysis: a shell program or flag held in a variable (`exec.Command(shell, flag, cmd)`), wrapper functions, and aliased imports are not followed, and taint is only approximated (request data on the same call). C, C++, C#, Swift and other languages are checked for secrets and auto-run entry points only.
 - Secret rules also run on these source files, so test fixtures (for example in secret scanners' own `_test.go` files) can report secret findings; exclude them in `.aeppo.toml` if that is noise.
 - Do not post findings containing secrets in public issues. If a real secret is detected, treat it as exposed and revoke or rotate it with the relevant provider.
-- Do not treat a sandbox as an absolute guarantee if dynamic analysis is added in the future.
+- `aeppo try` observes one run in a container: code that detects the sandbox, waits, or only misbehaves with the network on or later at run time can look clean. It relies on Docker's isolation; keep Docker up to date.
 - `DEP` rules flag review signals only. Known vulnerabilities and malware are reported only with `--osv`, only for versions pinned in a lockfile, and only when OSV.dev lists them; a new malicious package can be in use before any database lists it.
 
 ## Tests

@@ -104,6 +104,13 @@ RULES = {
     "CRED002": Rule("Private key stored without a passphrase or encryption.", "medium", "high", "secrets", "Add a passphrase (ssh-keygen -p -f KEY) or move the key to an encrypted keystore or hardware wallet; an unencrypted key file is usable by whoever copies it."),
     "CRED003": Rule("Credential file can be read by other users of this machine.", "medium", "high", "secrets", "Restrict it to your user: chmod 600 FILE (chmod 700 for a folder of keys)."),
     "CRED004": Rule("Token of a known format written in a shell startup file.", "medium", "high", "secrets", "Move it to the system keychain or a secrets manager and load it when needed; shell startup files are often copied into dotfiles repositories and read by every program you start."),
+    "TRY001": Rule("The install read a decoy credential file.", "high", "high", "malware", "Do not install this project on a real machine: code that reads credential files it has no use for is stealing them. Report it to the registry."),
+    "TRY002": Rule("A decoy credential appeared in network traffic or a command line.", "high", "high", "malware", "This is an exfiltration attempt. Do not install the project, report it to the registry, and if it already ran on a real machine, rotate the credentials it could reach."),
+    "TRY003": Rule("The install tried to use the network.", "medium", "high", "network", "Find out why an install needs the network: some packages download a prebuilt binary, malware downloads its payload or sends what it found. Check the hosts listed."),
+    "TRY004": Rule("The install ran a download or network tool, or a download-and-run command.", "medium", "high", "auto-exec", "Read the script that ran it; installs rarely need curl, wget, nc or base64 decoding."),
+    "TRY005": Rule("The install changed a startup file or a system file.", "medium", "high", "persistence", "An install has no reason to edit shell startup files, SSH authorized_keys or /etc; this is how code makes itself run again later."),
+    "TRY006": Rule("The install looked through a folder of credentials.", "medium", "medium", "malware", "Listing ~/.ssh, ~/.aws or wallet folders during an install is reconnaissance; read the scripts before using the project."),
+    "TRY007": Rule("The install made a file in a temporary folder executable.", "medium", "medium", "auto-exec", "Dropping and running a program from /tmp is typical of a downloader; find what wrote it."),
     "SRC001": Rule("Bidirectional Unicode control character can make code render differently from how it runs (Trojan Source).", "high", "medium", "obfuscation", "Remove the control character, or confirm it only appears inside an intended string literal."),
 }
 

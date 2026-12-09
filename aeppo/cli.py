@@ -104,6 +104,13 @@ def main(argv=None):
     inventory_parser.add_argument("--projects", action="append", default=[], type=Path, metavar="DIR", help="also check the lockfiles of every project folder in DIR (or DIR itself); may be repeated")
     inventory_parser.add_argument("--details", action="store_true", help="list every advisory and the package that has it")
     inventory_parser.add_argument("--offline", action="store_true", help="only list what is installed; no OSV.dev or marketplace lookups")
+    try_parser = subparsers.add_parser("try", help="run a project's install in a throwaway Docker container with the network off and decoy credentials, and report what it did")
+    try_parser.add_argument("target", metavar="DIR", help="the project folder (clone it first, for example with aeppo check)")
+    try_parser.add_argument("--cmd", metavar="COMMAND", help="what to run instead of the install (for example 'npm test' or 'python3 main.py')")
+    try_parser.add_argument("--timeout", type=int, default=300, help="seconds the install may run (default 300)")
+    try_parser.add_argument("--format", choices=["text", "json"], default="text")
+    try_parser.add_argument("--keep", action="store_true", help="keep the containers and volume for inspection")
+    try_parser.add_argument("--rebuild-image", action="store_true", help="rebuild the sandbox image")
     watch_parser = subparsers.add_parser("watch", help="run the inventory on a schedule and report only what is new since the last check")
     watch_commands = watch_parser.add_subparsers(dest="watch_command", required=True)
     watch_run = watch_commands.add_parser("run", help="check once and report what is new or fixed since the last check")
@@ -117,6 +124,12 @@ def main(argv=None):
     watch_commands.add_parser("uninstall", help="remove the daily schedule (history is kept)")
     watch_commands.add_parser("status", help="show the schedule and the last checks")
     args = parser.parse_args(argv)
+    if args.command == "try":
+        from aeppo import sandbox
+        if not 10 <= args.timeout <= 3600:
+            print("aeppo: error: --timeout must be between 10 and 3600 seconds", file=sys.stderr)
+            return 2
+        return sandbox.run(args.target, command=args.cmd, timeout=args.timeout, output_format=args.format, keep=args.keep, rebuild_image=args.rebuild_image)
     if args.command == "watch":
         from aeppo import watch
         if args.watch_command == "run":

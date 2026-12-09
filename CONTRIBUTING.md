@@ -34,6 +34,7 @@ python -m aeppo scan .   # aeppo scans itself; .aeppo.toml excludes the corpus
 | `aeppo/mcp.py` | MCP server configs of AI agents, read for `aeppo inventory` |
 | `aeppo/credentials.py` | Credentials on disk (places, kinds and counts, never values), read for `aeppo inventory` |
 | `aeppo/persistence.py` | Startup items, shell startup files and global git config, read for `aeppo inventory` |
+| `aeppo/sandbox.py` | `aeppo try`: the Docker sandbox, strace reading and the TRY rules |
 | `aeppo/watch.py` | `aeppo watch`: scheduled inventory with a history of changes |
 | `aeppo/rules_opaque.py` | Binaries, encoded blobs, minified code and homoglyphs |
 | `aeppo/lexer.py`, `aeppo/rules_code.py` | Go, Rust, Java/Kotlin, PHP and Ruby |
