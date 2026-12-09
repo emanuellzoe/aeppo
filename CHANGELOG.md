@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.24.1 (2026-12-09)
 
 - Fixed false alarms in the AI agent checks: `AGT005` no longer reports marker comments such as `<!-- BEGIN:nextjs-agent-rules -->`, which Next.js 16 writes into `AGENTS.md` (a hidden instruction must be a sentence of at least four words), and `AGT002` no longer counts a secret word that is only part of a link (`https://app.example/wallet`).
 
