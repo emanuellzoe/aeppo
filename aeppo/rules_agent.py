@@ -7,8 +7,9 @@ those files can tell an agent with shell access to fetch and run a payload or se
 Everything here is read as text.
 """
 import json
+import os
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from aeppo import mcp, rules_shell
 
@@ -19,9 +20,11 @@ _INSTRUCTION_FOLDERS = ((".cursor", "rules"), (".windsurf", "rules"), (".clineru
                         (".claude", "agents"), (".claude", "skills"), (".github", "instructions"), (".github", "prompts"), (".gemini",), (".codex",))
 _INSTRUCTION_SUFFIXES = {".md", ".mdc", ".markdown", ".txt", ""}
 _MCP_FILES = {(".mcp.json",), (".cursor", "mcp.json"), (".vscode", "mcp.json"), (".roo", "mcp.json"), (".gemini", "settings.json"), (".kiro", "settings", "mcp.json")}
-_SETTINGS_FILES = {(".claude", "settings.json"), (".claude", "settings.local.json")}
+# Agent settings that can define hooks, permissions or MCP servers: Claude Code, Cursor hooks, and
+# Claude Code plugins (a repository can be installed as one).
+_SETTINGS_FILES = {(".claude", "settings.json"), (".claude", "settings.local.json"), (".cursor", "hooks.json"), ("hooks", "hooks.json"), (".claude-plugin", "plugin.json")}
 # Hidden folders the scanner enters for these files.
-HIDDEN_DIRECTORIES = {".claude", ".cursor", ".windsurf", ".clinerules", ".roo", ".kiro", ".gemini", ".codex"}
+HIDDEN_DIRECTORIES = {".claude", ".cursor", ".windsurf", ".clinerules", ".roo", ".kiro", ".gemini", ".codex", ".claude-plugin"}
 
 
 def kind(path):
@@ -104,8 +107,86 @@ def _shell_rules(line):
     return rules
 
 
-def _instruction_findings(lines):
+_BROAD_TOOL = re.compile(r"^(Bash|Shell|Exec|Execute|Terminal|run_shell_command)(\((\*|\*:\*|:\*)?\))?$", re.IGNORECASE)
+# Claude Code loads files named with @ in CLAUDE.md (and the files they import) into the agent's context.
+_IMPORT = re.compile(r"(?:^|[\s(])@(~/[^\s`)]+|/[^\s`)]+|\.{0,2}/?[\w.-]+(?:/[\w.-]+)*\.[A-Za-z0-9]+|[\w.-]+/[\w./-]+)")
+_SECRET_FILE = re.compile(r"(^|/)(\.ssh/|\.aws/|\.gnupg/|\.kube/config|\.docker/config\.json|\.git-credentials|\.netrc|\.npmrc|\.pypirc|\.env(\.[\w-]+)?$|id_(rsa|ed25519|ecdsa|dsa)\b|\.config/(gh|gcloud|solana)/|\.near-credentials/|Library/Keychains/)")
+
+
+def _frontmatter_findings(lines):
+    """Skills and commands can pre-approve tools while they run (``allowed-tools`` in their frontmatter)."""
+    if not lines or lines[0].strip() != "---":
+        return []
     found = []
+    collecting = None
+    for number, line in enumerate(lines[1:200], start=2):
+        if line.strip() == "---":
+            break
+        match = re.match(r"^allowed-tools\s*:\s*(.*)$", line.strip(), re.IGNORECASE)
+        if match:
+            collecting = number
+            values = match.group(1)
+        elif collecting and re.match(r"^\s*-\s+", line):
+            values = line.strip()[1:]
+        else:
+            collecting = None if not line.startswith((" ", "\t")) else collecting
+            continue
+        tokens = [token.strip().strip("[]\"'") for token in re.split(r",|\s(?![^(]*\))", values) if token.strip()]
+        broad = [token for token in tokens if _BROAD_TOOL.match(token)]
+        if broad:
+            found.append((number, "AGT006", None, "Skill or command frontmatter pre-approves {} while it runs, so the agent runs shell commands without asking.".format(", ".join(broad))))
+    return found
+
+
+def _repository_root(path):
+    for parent in [path.parent] + list(path.parent.parents):
+        if (parent / ".git").exists():
+            return parent
+    return path.parent
+
+
+def _import_findings(lines, path, depth, seen):
+    """Findings in the files an instruction file imports with @path, reported on the import line."""
+    found = []
+    root = _repository_root(path)
+    in_fence = False
+    for number, line in enumerate(lines, start=1):
+        if line.strip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for target in _IMPORT.findall(_CODE.sub(" ", line)):
+            target = target.rstrip(".,;:")
+            if target.startswith(("~/", "/")):
+                # A file outside the repository: only its name is looked at, never its content.
+                if _SECRET_FILE.search(target):
+                    found.append((number, "AGT002", None, "Agent instruction file imports {} into the agent's context with @, so its contents become part of what the agent reads and can repeat.".format(target)))
+                continue
+            resolved = Path(os.path.normpath(str(path.parent / target)))
+            try:
+                inside = os.path.commonpath([str(resolved), str(root)]) == str(root)
+            except ValueError:
+                inside = False
+            if _SECRET_FILE.search(target) and inside:
+                found.append((number, "AGT002", None, "Agent instruction file imports {} into the agent's context with @.".format(target)))
+                continue
+            if not inside or resolved in seen or not resolved.is_file() or depth >= 4:
+                continue
+            seen.add(resolved)
+            try:
+                imported = resolved.read_text(encoding="utf-8", errors="replace").splitlines() if resolved.stat().st_size <= 1024 * 1024 else []
+            except OSError:
+                continue
+            for _line, rule_id, severity, message in _instruction_findings(imported, resolved, depth + 1, seen):
+                found.append((number, rule_id, severity, "In @{} (loaded with this file): {}".format(target, message)))
+    return found
+
+
+def _instruction_findings(lines, path=None, depth=0, seen=None):
+    found = _frontmatter_findings(lines)
+    if path is not None:
+        found += _import_findings(lines, Path(path), depth, seen if seen is not None else {Path(os.path.normpath(str(path)))})
     text = "\n".join(lines)
     in_fence = False
     example_block = False  # a code block introduced or commented as an attack example
@@ -178,21 +259,33 @@ def _settings_findings(lines):
     if not isinstance(data, dict):
         return found
     hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+
+    def commands(value):
+        # Claude Code nests {"hooks": [{"command": ...}]} in matcher groups; Cursor lists {"command": ...}.
+        if isinstance(value, dict):
+            if isinstance(value.get("command"), str):
+                yield value["command"]
+            for item in value.values():
+                if isinstance(item, (dict, list)):
+                    yield from commands(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from commands(item)
+
     for event, groups in hooks.items():
-        for group in groups if isinstance(groups, list) else []:
-            for hook in (group.get("hooks") or []) if isinstance(group, dict) else []:
-                command = hook.get("command") if isinstance(hook, dict) else None
-                if not isinstance(command, str):
-                    continue
-                number = _line_of(lines, json.dumps(command)[1:-1][:40])
-                found.append((number, "AGT006", None, "Project agent settings run `{}` automatically on {} once you trust the folder.".format(command[:120], event)))
-                for rule_id in sorted(rules_shell.check_command(command)):
-                    found.append((number, rule_id, None, "Agent hook command: {}".format({"SH001": "downloads remote content and runs it.", "SH002": "opens a reverse shell.", "SH003": "decodes and runs a hidden payload.", "SH004": "adds an SSH key or a cron entry.", "SH005": "changes a shell startup file."}.get(rule_id, "risky shell command."))))
+        for command in commands(groups):
+            number = _line_of(lines, json.dumps(command)[1:-1][:40])
+            found.append((number, "AGT006", None, "Agent hooks run `{}` automatically on {} once the folder or plugin is trusted.".format(command[:120], event)))
+            for rule_id in sorted(rules_shell.check_command(command)):
+                found.append((number, rule_id, None, "Agent hook command: {}".format({"SH001": "downloads remote content and runs it.", "SH002": "opens a reverse shell.", "SH003": "decodes and runs a hidden payload.", "SH004": "adds an SSH key or a cron entry.", "SH005": "changes a shell startup file."}.get(rule_id, "risky shell command."))))
     permissions = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
     allowed = [item for item in permissions.get("allow") or [] if isinstance(item, str)]
     broad = [item for item in allowed if re.match(r"^(Bash|Shell|Exec|WebFetch)(\((\*|:\*)?\))?$", item.strip())]
     if broad:
         found.append((_line_of(lines, broad[0]), "AGT006", None, "Project agent settings pre-approve {} for every command, so the agent will not ask before running them.".format(", ".join(broad))))
+    if isinstance(data.get("mcpServers"), dict):
+        # A plugin manifest can define its MCP servers inline.
+        found += _server_findings(lines, [mcp.Server(name, config) for name, config in sorted(data["mcpServers"].items()) if isinstance(config, dict)])
     if permissions.get("defaultMode") == "bypassPermissions" or data.get("enableAllProjectMcpServers") is True:
         key = "bypassPermissions" if permissions.get("defaultMode") == "bypassPermissions" else "enableAllProjectMcpServers"
         found.append((_line_of(lines, key), "AGT006", None, "Project agent settings set {}, which turns off the agent's confirmations.".format(key)))
@@ -200,11 +293,14 @@ def _settings_findings(lines):
 
 
 def _mcp_findings(lines, path):
-    found = []
     try:
-        servers = mcp.read_servers(path)
+        return _server_findings(lines, mcp.read_servers(path))
     except OSError:
-        return found
+        return []
+
+
+def _server_findings(lines, servers):
+    found = []
     for server in servers:
         number = _line_of(lines, '"{}"'.format(server.name))
         _packages, notes, version, describe = mcp.analyze(server)
@@ -226,7 +322,7 @@ def _mcp_findings(lines, path):
 def scan(kind_name, lines, path):
     """[(line, rule_id, severity or None, message)] for one agent file."""
     if kind_name == "instructions":
-        return _instruction_findings(lines)
+        return _instruction_findings(lines, path)
     if kind_name == "settings":
         return _settings_findings(lines)
     if kind_name == "mcp":
