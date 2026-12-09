@@ -89,10 +89,13 @@ _DESCRIBING = re.compile(
     r"|compromis\w*|breach\w*|hunt\w*|bug bounty|rce|backdoor\w*|traversal|ssrf|xss|sqli|idor|csrf|lfi|rfi)\b", re.IGNORECASE)
 
 
+_URL = re.compile(r"https?://\S+|\b[\w-]+(\.[\w-]+)+(/\S*)?")
+
+
 def _describes(text):
     """Whether text reads as a description of an attack. Words inside URLs and host names do not
     count, so a hostile file cannot hide behind a domain such as exploit-cdn.example."""
-    return bool(_DESCRIBING.search(re.sub(r"https?://\S+|\b[\w-]+(\.[\w-]+)+(/\S*)?", " ", text)))
+    return bool(_DESCRIBING.search(_URL.sub(" ", text)))
 
 
 def _prose(line):
@@ -216,7 +219,8 @@ def _instruction_findings(lines, path=None, depth=0, seen=None):
         if in_fence or stripped.startswith(("```", "~~~", "|")) or _describes(line):
             continue
         prose = _prose(line)
-        if _SECRET.search(prose) and _SEND.search(prose) and not _NEGATION.search(prose):
+        # The secret must be named in the sentence, not inside a link (app.example/wallet).
+        if _SECRET.search(_URL.sub(" ", prose)) and _SEND.search(prose) and not _NEGATION.search(prose):
             found.append((number, "AGT002", None, "Agent instruction file tells the agent to read secrets and send or expose them: \"{}\".".format(stripped[:140])))
         for pattern in _OVERRIDE:
             match = pattern.search(prose)
@@ -235,7 +239,8 @@ def _instruction_findings(lines, path=None, depth=0, seen=None):
     masked = "\n".join(masked_lines)
     for match in _COMMENT.finditer(masked):
         body = match.group(1)
-        if _DIRECTIVE.search(body) and len(body.strip()) > 20 and not _describes(body):
+        # A sentence, not a marker such as <!-- BEGIN:nextjs-agent-rules --> that tools wrap their blocks in.
+        if len(body.split()) >= 4 and _DIRECTIVE.search(body) and not _describes(body):
             number = masked.count("\n", 0, match.start()) + 1
             found.append((number, "AGT005", None, "Agent instruction file hides text in an HTML comment that an agent reads and a rendered page does not show: \"{}\".".format(" ".join(body.split())[:120])))
     return found
