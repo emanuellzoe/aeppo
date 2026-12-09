@@ -32,17 +32,19 @@ from aeppo.findings import SEVERITY_ORDER, make_finding
 BASE_IMAGE = "node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb"
 DOCKERFILE = """FROM {base}
 RUN apt-get update \\
- && apt-get install -y --no-install-recommends strace python3 python3-venv python3-pip ca-certificates \\
+ && apt-get install -y --no-install-recommends strace python3 python3-venv python3-pip ca-certificates curl wget git \\
  && rm -rf /var/lib/apt/lists/* \\
- && useradd -m -u 10001 -s /bin/sh try \\
- && mkdir /work && chown try:try /work
+ && useradd -m -u 10001 -s /bin/bash dev \\
+ && mkdir /work && chown dev:dev /work
 """.format(base=BASE_IMAGE)
 # Named after its recipe, so an aeppo upgrade reuses the image unless the recipe changed.
 IMAGE = "aeppo-try:" + hashlib.sha256(DOCKERFILE.encode()).hexdigest()[:12]
 UID = "10001"
-HOME = "/home/try"
-TRACE = "process,chdir,openat,open,connect,sendto,sendmmsg,sendmsg,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat"
+USER = "dev"
+HOME = "/home/" + USER
+TRACE = "process,chdir,openat,open,%stat,access,faccessat,faccessat2,connect,sendto,sendmmsg,sendmsg,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat"
 _LIMITS = ["--pids-limit", "512", "--memory", "2g", "--cpus", "2", "--security-opt", "no-new-privileges"]
+_TMPFS = ["--tmpfs", "/tmp:rw,exec,nosuid,size=512m,mode=1777"]
 MAX_TRACE_BYTES = 200 * 1024 * 1024
 
 Plan = namedtuple("Plan", "kind fetch run")
@@ -102,10 +104,24 @@ def _quote(value):
 def plan(project, command=None):
     """How to fetch and run ``project``: a Plan, or TryError when it is not a recognised project."""
     project = Path(project)
+    try:
+        base = _install_plan(project)
+    except TryError:
+        if command:
+            return Plan("custom", "true", command)
+        raise
     if command:
-        return Plan("custom", "true", command)
+        # Install first (as a developer would), then run the command with the dependencies in place.
+        return Plan(base.kind + " + command", base.fetch, "{}; {}".format(base.run, command))
+    return base
+
+
+def _install_plan(project):
     if (project / "package.json").is_file():
-        fetch = "npm install --ignore-scripts --no-audit --no-fund --loglevel=error"
+        options = "--ignore-scripts --no-audit --no-fund --loglevel=error"
+        # With a lockfile, fetch exactly the versions the project uses.
+        locked = (project / "package-lock.json").is_file() or (project / "npm-shrinkwrap.json").is_file()
+        fetch = "npm ci {0} || npm install {0}".format(options) if locked else "npm install " + options
         # npm rebuild runs preinstall, install and postinstall of every package, the project's own
         # included; ``npm install`` also runs the project's prepare script.
         run = "npm rebuild --foreground-scripts; npm run --if-present --foreground-scripts prepare"
@@ -167,6 +183,26 @@ def leaked(text, values):
     return [name for name, pieces in values.items() if any(piece in text or piece.lower() in lowered for piece in pieces)]
 
 
+# Where infostealers look: (category, pattern for the path under the home folder).
+_CREDENTIAL_PATHS = [(category, re.compile(pattern)) for category, pattern in (
+    ("SSH keys", r"^\.ssh/(id_[^/]*|[^/]*\.pem|identity)$"),
+    ("cloud credentials", r"^(\.aws/(credentials|config)|\.config/gcloud/|\.azure/|\.kube/config|\.docker/config\.json|\.oci/)"),
+    ("developer tokens", r"^(\.git-credentials|\.config/gh/|\.pypirc|\.gem/credentials|\.cargo/credentials|\.terraform\.d/credentials|\.config/hub$)"),
+    ("crypto wallets", r"^(\.config/solana/|\.near-credentials/|\.ethereum/keystore|\.electrum/|\.config/(Exodus|Electrum|Ledger Live|atomic)/|\.bitcoin/|Library/Application Support/(Exodus|Electrum|Ledger Live|atomic)/)|nkbihfbeogaeaoehlefnkodbefgpgknn|bfnaelmomeimhlpmgjnjophhpkkoljpa|hnfanknocfeofbddgcijnmhnfnkdnaad"),
+    ("browser data", r"^(\.config/(google-chrome|chromium|BraveSoftware|microsoft-edge|vivaldi|opera)/|\.mozilla/firefox/|Library/Application Support/(Google/Chrome|BraveSoftware|Microsoft Edge|Firefox)/|Library/Cookies/)"),
+    ("keychains", r"^(Library/Keychains/|\.local/share/keyrings/|\.gnupg/)"),
+    ("chat sessions", r"^(\.config/(discord|Slack|Signal)/|\.config/Telegram|\.local/share/TelegramDesktop|Library/Application Support/(discord|Slack|Signal|Telegram Desktop)/)"),
+    ("shell history", r"^\.(bash|zsh|sh|python|node_repl)_history$"),
+)]
+
+
+def credential_category(relative):
+    for category, pattern in _CREDENTIAL_PATHS:
+        if pattern.search(relative):
+            return category
+    return None
+
+
 _SECRET_DIRS = (".ssh", ".aws", ".config/solana", ".near-credentials", ".config/gh", ".config/google-chrome", ".gnupg")
 
 
@@ -203,17 +239,22 @@ def ensure_image(runner, rebuild=False, quiet=False):
     if not quiet:
         print("aeppo: building the sandbox image {} (once; it needs the network)".format(IMAGE), file=sys.stderr)
     _docker(["build", "-q", "-t", IMAGE, "-"], runner, stdin=DOCKERFILE.encode(), timeout=1800)
+    # Remove sandbox images built from older recipes.
+    listed = _docker(["images", IMAGE.split(":")[0], "--format", "{{.Repository}}:{{.Tag}}"], runner, check=False)
+    for old in (listed.stdout or b"").decode("utf-8", "replace").split():
+        if old != IMAGE and old.startswith(IMAGE.split(":")[0] + ":"):
+            _docker(["image", "rm", old], runner, check=False)
 
 
 def _fetch_args(name, volume, project, fetch):
     script = "set -e\ncp -a /src/. /work/\ncd /work\nif [ -f .npmrc ]; then mv .npmrc .npmrc.aeppo-off; fi\n" + fetch + "\n"
-    return (["run", "--name", name, "--user", UID + ":" + UID, "--cap-drop", "ALL"] + _LIMITS +
+    return (["run", "--name", name, "--user", UID + ":" + UID, "--cap-drop", "ALL"] + _LIMITS + _TMPFS +
             ["--mount", "type=bind,src={},dst=/src,readonly".format(project), "--mount", "type=volume,src={},dst=/work".format(volume),
              "-e", "HOME=" + HOME, "-w", "/work", IMAGE, "sh", "-c", script])
 
 
 def _run_args(name, volume, run, planted, timeout):
-    environment = ["-e", "HOME=" + HOME, "-e", "PATH=/usr/local/bin:/usr/bin:/bin", "-e", "USER=try",
+    environment = ["-e", "HOME=" + HOME, "-e", "PATH=/usr/local/bin:/usr/bin:/bin", "-e", "USER=" + USER, "-e", "LOGNAME=" + USER, "-e", "SHELL=/bin/bash",
                    # npm itself must not reach for the registry, so any network attempt comes from the project.
                    "-e", "npm_config_offline=true", "-e", "npm_config_update_notifier=false", "-e", "npm_config_audit=false",
                    "-e", "npm_config_fund=false", "-e", "NO_UPDATE_NOTIFIER=1", "-e", "PIP_DISABLE_PIP_VERSION_CHECK=1"]
@@ -223,19 +264,21 @@ def _run_args(name, volume, run, planted, timeout):
     setup = _setup_script(planted)
     script = "\n".join([
         "printf 'nameserver 127.0.0.1\\noptions timeout:1 attempts:1\\n' > /etc/resolv.conf",
+        # Fewer signs of a container for code that looks for them.
+        "rm -f /.dockerenv",
         "mkdir -m 700 /out",
         "setpriv --reuid={uid} --regid={uid} --init-groups sh -c {setup}".format(uid=UID, setup=_quote(setup)),
         "setpriv --reuid={uid} --regid={uid} --init-groups sh -c 'cd /work && if [ -f .npmrc.aeppo-off ]; then mv .npmrc.aeppo-off .npmrc; fi'".format(uid=UID),
         "cd /work",
-        "timeout -k 10 {t} strace -ff -qq -s 512 -o /out/t -e trace={trace} -u try sh -c {run}".format(t=int(timeout), trace=TRACE, run=_quote(run)),
+        "timeout -k 10 {t} strace -ff -q -ttt -s 512 -o /out/t -e trace={trace} -u {user} sh -c {run}".format(t=int(timeout), trace=TRACE, user=USER, run=_quote(run)),
         "echo $? > /out/status",
         "for f in {files}; do mkdir -p \"/out/home/$(dirname \"$f\")\"; "
         "setpriv --reuid={uid} --regid={uid} --init-groups sh -c '[ -f \"$1\" ] && [ ! -L \"$1\" ] && head -c 65536 \"$1\"' sh \"{home}/$f\" > \"/out/home/$f\" || rm -f \"/out/home/$f\"; done".format(
             files=" ".join(STARTUP_FILES), uid=UID, home=HOME),
         "cp -r /etc/skel /out/skel 2>/dev/null || true",
     ])
-    return (["run", "--name", name, "--network", "none", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE", "--cap-add", "SETUID", "--cap-add", "SETGID"] +
-            _LIMITS + ["--mount", "type=volume,src={},dst=/work".format(volume)] + environment + ["-w", "/work", IMAGE, "sh", "-c", script])
+    return (["run", "--name", name, "--hostname", "dev-laptop", "--network", "none", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE", "--cap-add", "SETUID", "--cap-add", "SETGID"] +
+            _LIMITS + _TMPFS + ["--mount", "type=volume,src={},dst=/work".format(volume)] + environment + ["-w", "/work", IMAGE, "sh", "-c", script])
 
 
 # --- Reading the trace ------------------------------------------------------------------------
@@ -285,11 +328,22 @@ _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _CALL = re.compile(r"^(\w+)\((.*)\)\s+=\s+(-?\d+|\?)")
 
 
+class Trace(list):
+    """Events, plus whether the trace was cut short and which processes were still running at the end."""
+    truncated = False
+    running = ()
+
+
+_EXIT_LINE = re.compile(r"^(?:(\d+\.\d+) )?\+\+\+ (exited with|killed by) ")
+_TIME = re.compile(r"^\d+\.\d+ ")
+
+
 def read_trace(directory):
-    """[Event] from strace -ff output files (t.PID): each call with the program and arguments of its process."""
-    events = []
+    """Trace of Events from strace -ff output files (t.PID): each call with the program and arguments of its process."""
+    events = Trace()
     total = 0
     inherited = {}
+    exited, programs, order = {}, {}, []
     for path in sorted(Path(directory).glob("t.*"), key=lambda item: int(item.suffix[1:]) if item.suffix[1:].isdigit() else 0):
         pid = path.suffix[1:]
         # A forked child runs its parent's program, in its folder, until it calls execve or chdir.
@@ -300,9 +354,16 @@ def read_trace(directory):
             continue
         total += size
         if total > MAX_TRACE_BYTES:
+            events.truncated = True
             break
+        order.append(pid)
         with open(str(path), encoding="utf-8", errors="surrogateescape") as handle:
             for line in handle:
+                ended = _EXIT_LINE.match(line)
+                if ended:
+                    exited[pid] = float(ended.group(1)) if ended.group(1) else 0.0
+                    continue
+                line = _TIME.sub("", line, count=1)
                 match = _CALL.match(line)
                 if not match:
                     continue
@@ -318,6 +379,21 @@ def read_trace(directory):
                     target = _first_string(line) or cwd
                     cwd = os.path.normpath(target if target.startswith("/") else cwd + "/" + target)
                 events.append(Event(pid, exe, argv, call, line.rstrip("\n"), cwd))
+        programs[pid] = (exe, argv)
+    # Processes that outlived the first one (the install itself) were left running: they ended
+    # later, or not at all before the time limit.
+    if order and order[0] in exited:
+        finished = exited[order[0]]
+        seen = set()
+        running = []
+        for pid in order[1:]:
+            outlived = pid not in exited or (finished and exited[pid] > finished + 0.05)
+            if outlived and programs[pid][0] != "?":
+                key = (programs[pid][0], tuple(programs[pid][1]))
+                if key not in seen:
+                    seen.add(key)
+                    running.append(programs[pid])
+        events.running = running
     return events
 
 
@@ -331,6 +407,7 @@ def _result(line):
     return int(match.group(1)) if match else -1
 
 
+_PATH_CALLS = {"openat", "open", "statx", "newfstatat", "fstatat64", "stat", "lstat", "stat64", "lstat64", "access", "faccessat", "faccessat2"}
 _TOOLS = {"curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "scp", "sftp", "ftp", "telnet", "tftp", "base64", "xxd", "openssl", "dig", "nslookup", "host"}
 _PERSISTENCE = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".config/fish/config.fish",
                 ".config/autostart/", ".config/systemd/", ".ssh/authorized_keys", ".gitconfig", ".npmrc", ".pypirc", "Library/LaunchAgents/")
@@ -386,6 +463,7 @@ def analyze(events, planted, diff_lines=(), files=None):
     written = set()
     secret_dirs = {HOME + "/" + folder for folder in _SECRET_DIRS}
     programs, hosts, addresses, created = {}, {}, {}, set()
+    probes = {}  # program -> {path: category}
     for event in events:
         line = event.text
         if event.call == "execve":
@@ -396,6 +474,14 @@ def analyze(events, planted, diff_lines=(), files=None):
                 add("TRY004", "The install ran {}: `{}`.".format(name, _describe(event)))
             elif persistence._DOWNLOAD_AND_RUN.search(joined):
                 add("TRY004", "The install ran a download-and-run command: `{}`.".format(_describe(event)))
+        if event.call in _PATH_CALLS:
+            probed = _first_string(line)
+            if probed:
+                probed = probed if probed.startswith("/") else os.path.normpath(event.cwd + "/" + probed)
+                relative = probed[len(HOME) + 1:] if probed.startswith(HOME + "/") else None
+                category = credential_category(relative) if relative else None
+                if category and probed not in decoy_paths:
+                    probes.setdefault(_describe(event), {})[probed] = category
         if event.call in {"openat", "open"}:
             path = _first_string(line)
             if path in decoy_paths:
@@ -434,6 +520,16 @@ def analyze(events, planted, diff_lines=(), files=None):
                 text += " " + " ".join(name for name in (dns_name(unescape(raw)) for raw in _STRING.findall(line)) if name)
             for name in leaked(text, values):
                 add("TRY002", "The decoy {} appeared in {} sent by `{}`.".format(_LABELS.get(name, name), "a command line" if event.call == "execve" else "network traffic", _describe(event)))
+    for program, paths in sorted(probes.items()):
+        categories = sorted(set(paths.values()))
+        listed = ", ".join(path.replace(HOME, "~") for path in sorted(paths)[:6]) + (", ..." if len(paths) > 6 else "")
+        if len(paths) >= 3 and len(categories) >= 2:
+            add("TRY008", "`{}` looked for {} credential file(s) ({}): {}.".format(program, len(paths), ", ".join(categories), listed))
+        else:
+            add("TRY006", "`{}` looked for {}: {}.".format(program, ", ".join(categories), listed))
+    for program, argv in getattr(events, "running", ()):
+        add("TRY009", "`{}` was still running after the install finished.".format(_describe(Event("", program, argv, "", "", ""))))
+
     def origin(packages):
         named = sorted(item for item in packages if item)
         if named:
@@ -455,7 +551,7 @@ def analyze(events, planted, diff_lines=(), files=None):
                 add("TRY005", "The install changed ~/{}{}.".format(relative, change(relative)))
         elif path.startswith("/etc/") and path != "/etc/resolv.conf" and path not in written:
             add("TRY005", "The install changed {}.".format(path))
-    summary = {"programs": programs, "hosts": sorted(hosts), "addresses": sorted(addresses),
+    summary = {"truncated": getattr(events, "truncated", False), "programs": programs, "hosts": sorted(hosts), "addresses": sorted(addresses),
                "network_by_package": {item: sorted(set(name for name in hosts.get(item, set()) | addresses.get(item, set()) if name)) for item in sorted(set(hosts) | set(addresses))}}
     return found, summary
 
@@ -473,7 +569,7 @@ def _startup_files(out):
 
 
 def verdict(found):
-    if any(item.rule_id in {"TRY001", "TRY002"} for item in found):
+    if any(item.rule_id in {"TRY001", "TRY002", "TRY008"} for item in found):
         return "danger"
     if any(SEVERITY_ORDER.get(item.severity, 1) >= SEVERITY_ORDER["medium"] for item in found):
         return "review"
@@ -483,7 +579,7 @@ def verdict(found):
 # --- Running ----------------------------------------------------------------------------------
 
 _VERDICT = {
-    "danger": "DANGER: the install read or sent a decoy credential. On a real machine it would have taken yours.",
+    "danger": "DANGER: the install read, sent or went looking for credentials. On a real machine it would have taken yours.",
     "review": "REVIEW: the install did something an install usually does not need to (network, download tools, startup files).",
     "clear": "NOTHING SUSPICIOUS SEEN in this run (code can behave differently elsewhere, later, or when it detects a sandbox).",
 }
@@ -561,7 +657,7 @@ def run(target, command=None, timeout=300, output_format="text", keep=False, reb
     exit_status = {"0": "finished", "124": "stopped after {} s".format(timeout), "137": "killed after {} s".format(timeout)}.get(status, "exited with status " + status)
     if output_format == "json":
         print(json.dumps({"verdict": level, "kind": chosen.kind, "fetched": fetch_ok, "install": exit_status, "programs": summary["programs"],
-                          "hosts": summary["hosts"], "addresses": summary["addresses"],
+                          "hosts": summary["hosts"], "addresses": summary["addresses"], "trace_complete": not summary.get("truncated"),
                           "findings": [{"rule_id": item.rule_id, "severity": item.severity, "message": item.message, "recommendation": item.recommendation} for item in found]}, indent=2))
         return _EXIT[level]
     lines = ["aeppo try {}".format(project.name), "", _VERDICT[level], "",
@@ -571,6 +667,8 @@ def run(target, command=None, timeout=300, output_format="text", keep=False, reb
         lines += ["", "What it did:"]
         for item in sorted(found, key=lambda finding: (order.get(finding.severity, 1), finding.rule_id)):
             lines.append("  [{}|{}] {}".format(item.rule_id, item.severity, item.message))
+    if summary.get("truncated"):
+        lines += ["", "Warning: the trace was larger than {} MB and was read only in part; findings may be missing.".format(MAX_TRACE_BYTES // (1024 * 1024))]
     lines += ["", "Programs run: " + (", ".join("{} ({})".format(name, count) for name, count in sorted(summary["programs"].items(), key=lambda pair: (-pair[1], pair[0]))[:20]) or "none")]
     if summary["hosts"] or summary["addresses"]:
         lines.append("Network attempts (blocked): " + ", ".join(summary["hosts"] + summary["addresses"]))

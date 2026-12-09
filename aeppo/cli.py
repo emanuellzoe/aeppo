@@ -106,7 +106,7 @@ def main(argv=None):
     inventory_parser.add_argument("--offline", action="store_true", help="only list what is installed; no OSV.dev or marketplace lookups")
     try_parser = subparsers.add_parser("try", help="run a project's install in a throwaway Docker container with the network off and decoy credentials, and report what it did")
     try_parser.add_argument("target", metavar="DIR", help="the project folder (clone it first, for example with aeppo check)")
-    try_parser.add_argument("--cmd", metavar="COMMAND", help="what to run instead of the install (for example 'npm test' or 'python3 main.py')")
+    try_parser.add_argument("--cmd", metavar="COMMAND", help="also run COMMAND after the install (for example 'npm run build' or 'npm test'); for a folder that is not an npm or Python project, run only COMMAND")
     try_parser.add_argument("--timeout", type=int, default=300, help="seconds the install may run (default 300)")
     try_parser.add_argument("--format", choices=["text", "json"], default="text")
     try_parser.add_argument("--keep", action="store_true", help="keep the containers and volume for inspection")

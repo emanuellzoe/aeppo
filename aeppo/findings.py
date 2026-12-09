@@ -111,6 +111,8 @@ RULES = {
     "TRY005": Rule("The install changed a startup file or a system file.", "medium", "high", "persistence", "An install has no reason to edit shell startup files, SSH authorized_keys or /etc; this is how code makes itself run again later."),
     "TRY006": Rule("The install looked through a folder of credentials.", "medium", "medium", "malware", "Listing ~/.ssh, ~/.aws or wallet folders during an install is reconnaissance; read the scripts before using the project."),
     "TRY007": Rule("The install made a file in a temporary folder executable.", "medium", "medium", "auto-exec", "Dropping and running a program from /tmp is typical of a downloader; find what wrote it."),
+    "TRY008": Rule("The install went looking for credential files of several kinds.", "high", "high", "malware", "Probing SSH keys, browser profiles, wallets or cloud credentials it has no use for is what infostealers do. Do not install the project and report it."),
+    "TRY009": Rule("The install left a process running after it finished.", "medium", "medium", "persistence", "An install that leaves something running in the background is starting a backdoor or a miner more often than not; read what that process is."),
     "SRC001": Rule("Bidirectional Unicode control character can make code render differently from how it runs (Trojan Source).", "high", "medium", "obfuscation", "Remove the control character, or confirm it only appears inside an intended string literal."),
 }
 
