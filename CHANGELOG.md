@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.23.0 (2026-12-09)
 
 - New command `aeppo try DIR`: runs a project's install (npm or Python, or `--cmd`) in a throwaway Docker container with the network off, as an unprivileged user under `strace`, with decoy credentials in the home folder and environment, and reports what it did: decoys read (`TRY001`) or sent (`TRY002`), network attempts with the DNS names and the package whose install script made them (`TRY003`), download tools (`TRY004`), startup and system files changed, with the lines added (`TRY005`), credential folders listed (`TRY006`) and files it wrote in `/tmp` made executable (`TRY007`). It also reports looking for credential locations of several kinds, existing or not (`TRY008`, DANGER) and processes left running after the install (`TRY009`). `--cmd` runs after the install of an npm or Python project. Dependencies of a project with `package-lock.json` are fetched with `npm ci`. The sandbox uses an ordinary user and host name, removes `/.dockerenv`, limits `/tmp`, and includes curl, wget and git. Python dependencies without a wheel are fetched as source releases (checksum verified) and built only in the traced step; dependencies are followed through package metadata. `TRY004` ignores version and help checks and certificate work, and `TRY007` needs the file to be run. Dependencies are fetched first in a separate container with install scripts off; the host folder is mounted read-only only there. Needs Docker.
 
