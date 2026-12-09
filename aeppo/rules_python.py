@@ -3,6 +3,7 @@
 import ast
 import re
 
+from aeppo import rules_shell
 from aeppo.findings import make_finding as _finding
 
 
@@ -122,6 +123,17 @@ def _shell_invocation(call):
     return None
 
 
+def _harmless_literal_command(call):
+    """True for a shell command written as a plain string that no shell rule flags (``"free -b"``).
+
+    Like a literal ``sh -c`` command, it cannot carry injected input; a literal that downloads and
+    runs something (``"curl ... | sh"``) is still reported.
+    """
+    command = call.args[0] if call.args else next((keyword.value for keyword in call.keywords if keyword.arg in {"args", "cmd"}), None)
+    text = _string_constant(command) if command is not None else None
+    return text is not None and not rules_shell.check_command(text)
+
+
 def _is_true(node):
     return isinstance(node, ast.Constant) and node.value is True
 
@@ -159,12 +171,14 @@ def _python_rule(call, modules, names):
             return "PY006"
     if module == "subprocess":
         if attribute in _SUBPROCESS_SHELL_FUNCTIONS:
-            return "PY003"
+            return None if _harmless_literal_command(call) else "PY003"
         if attribute in _SUBPROCESS_FUNCTIONS:
             invocation = _shell_invocation(call)
             if invocation == "interactive":
                 return "PY006"
-            if invocation == "dynamic" or any(keyword.arg == "shell" and _is_true(keyword.value) for keyword in call.keywords):
+            if invocation == "dynamic":
+                return "PY003"
+            if any(keyword.arg == "shell" and _is_true(keyword.value) for keyword in call.keywords) and not _harmless_literal_command(call):
                 return "PY003"
     if module in _PICKLE_MODULES and attribute in {"load", "loads", "Unpickler"}:
         return "PY004"

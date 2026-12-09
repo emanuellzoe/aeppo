@@ -120,6 +120,11 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(check.verdict([finding("vendor/icons.js", "OBF001")])[0], "clear")
         self.assertEqual(check.verdict([finding("crates/derive/src/lib.rs", "AUTO004")])[0], "review")
         self.assertEqual(check.verdict([finding("crates/derive/Cargo.toml", "AUTO004", "low")])[0], "clear")
+        # A Dockerfile RUN step runs in the image build, not on the machine: review, not danger.
+        self.assertEqual(check.verdict([finding("Dockerfile.full", "SH001")])[0], "review")
+        self.assertEqual(check.verdict([finding("docker/app.Dockerfile", "SH002")])[0], "review")
+        self.assertEqual(check.verdict([finding("Containerfile", "SH001", "low")])[0], "clear")
+        self.assertEqual(check.verdict([finding(".vscode/tasks.json", "SH001")])[0], "danger")  # runs on your machine
 
 
 class RunTests(unittest.TestCase):

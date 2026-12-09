@@ -158,6 +158,11 @@ def section(finding):
     return "tests" if is_test_path(finding.path) else "run"
 
 
+def _is_container_build(path):
+    name = PurePosixPath(str(path).replace("\\", "/")).name.lower()
+    return name.startswith(("dockerfile", "containerfile")) or name.endswith((".dockerfile", ".containerfile"))
+
+
 def verdict(findings):
     """Return (level, reasons): level is "danger", "review" or "clear"."""
     danger = []
@@ -171,10 +176,14 @@ def verdict(findings):
             if finding.rule_id in _STRONG_RULES:
                 review.append(finding)
             continue
-        if finding.rule_id in _STRONG_RULES:
+        # Dockerfile RUN steps run inside the image build, not on your machine: worth a review, not a stop.
+        in_image_build = _is_container_build(finding.path)
+        if finding.rule_id in _STRONG_RULES and not in_image_build:
             danger.append(finding)
-        elif key in _AUTOMATIC and finding.severity == "high":
+        elif key in _AUTOMATIC and finding.severity == "high" and not in_image_build:
             danger.append(finding)
+        elif in_image_build and SEVERITY_ORDER.get(finding.severity, 1) >= SEVERITY_ORDER["medium"]:
+            review.append(finding)
         elif affects_you and key != "tests" and SEVERITY_ORDER.get(finding.severity, 1) >= SEVERITY_ORDER["medium"]:
             review.append(finding)
     if danger:
