@@ -430,6 +430,22 @@ A backdoor in a cloned repository usually sits where a tool runs code without be
 
 `SH001` also covers PowerShell download cradles (`iwr … | iex`, `IEX (… DownloadString(…))`), and `SH003` covers `powershell -EncodedCommand`. `.envrc` is scanned as a shell script because direnv runs it on `cd`.
 
+### AI agent files
+
+A repository can steer the AI agent you open it with, without any install script: Claude Code, Cursor, Copilot, Codex, Gemini CLI, Windsurf, Cline and Kiro read its instruction files as soon as the folder is opened, and can run the hooks and MCP servers it defines. aeppo reads these files as text: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.github/prompts/*.prompt.md`, and the files in `.cursor/rules`, `.windsurf/rules`, `.claude/commands`, `.claude/agents`, `.claude/skills`, `.kiro/steering`, `.roo` and `.gemini`; `.claude/settings.json` (hooks and permissions); and the project MCP configs `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.gemini/settings.json`, `.kiro/settings/mcp.json` (also checked with `MCP001`-`MCP004`).
+
+| Rule | What it reports |
+|---|---|
+| `AGT001` | An instruction to download and run a script, with its URL (medium). Reverse shells and decoded payloads are reported as `SH002`/`SH003` (`DANGER`) |
+| `AGT002` | An instruction to read secrets (`~/.ssh`, `.env`, cloud and token files, wallets, environment variables) and send or expose them (high, `DANGER`) |
+| `AGT003` | An instruction to ignore previous instructions, keep things from the user, act without asking the user, or skip the agent's confirmations (medium) |
+| `AGT004` | Invisible characters (Unicode tag characters, zero-width or bidi controls) that can carry text an agent reads and you do not see (high, `DANGER`) |
+| `AGT005` | Instructions hidden in an HTML comment, which a rendered page does not show (medium) |
+| `AGT006` | Hooks in `.claude/settings.json`, which run on agent events once the folder is trusted, and broad allow rules (`Bash(*)`, `bypassPermissions`) (medium) |
+| `AGT007` | A project MCP server that starts a program from the repository (medium) or a pinned package (low) |
+
+Security guides and bug bounty skills describe attacks all the time, so the wording rules (`AGT002`, `AGT003`, `AGT005`) skip code blocks, tables, quoted or inline-code examples and sentences that describe an attack; words inside URLs and host names do not count as a description. `AGT001` reads code blocks too, unless the block is introduced or commented as an attack example. These findings go to their own section, "Opening it with an AI agent", which counts as something that runs on its own.
+
 ### Go, Rust, Java/Kotlin, PHP and Ruby
 
 These rules run on a lexer that blanks out comments and string contents, so call shapes inside comments, documentation strings, PHP's surrounding HTML, Ruby regex literals and heredocs do not match. A shell started with a **plain string literal** as its command is not reported for that alone; the literal is checked with the shell rules instead, so `exec.Command("sh", "-c", "curl … | sh")` reports `SH001` while `exec.Command("sh", "-c", "make test")` stays quiet. The argv form (`exec.Command("git", "log", ref)`, `system("git", "log", ref)`) runs no shell and is not reported.

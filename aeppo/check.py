@@ -19,7 +19,7 @@ import tempfile
 import urllib.parse
 from pathlib import Path, PurePosixPath
 
-from aeppo import osv, report_html, rules_autoexec, rules_vulns
+from aeppo import osv, report_html, rules_agent, rules_autoexec, rules_vulns
 from aeppo.findings import SEVERITY_ORDER
 from aeppo.scanner import _candidate_files, scan_path
 
@@ -30,6 +30,7 @@ _SHORTHAND = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,10
 # Sections, in report order: (key, heading, affects the reader's machine).
 SECTIONS = (
     ("open", "Opening the folder in VS Code, a dev container or a direnv shell", True),
+    ("agent", "Opening it with an AI agent (Claude Code, Cursor, Copilot, Codex, Gemini): instructions, hooks, MCP servers", True),
     ("install", "Installing its dependencies (npm, pip, composer, bundle install)", True),
     ("build", "Building it (cargo build, Gradle, Maven, MSBuild, docker build, go generate)", True),
     ("run", "Running its code or scripts", True),
@@ -39,9 +40,9 @@ SECTIONS = (
     ("secrets", "Credentials committed to the repository (a risk to the project, not to you)", False),
 )
 # Strong signs of malicious intent wherever they appear.
-_STRONG_RULES = {"MAL001", "NET001", "SH002", "SH003", "PY006"}
+_STRONG_RULES = {"MAL001", "NET001", "SH002", "SH003", "PY006", "AGT004"}
 # Sections that run without the reader deciding to run the project's code.
-_AUTOMATIC = {"open", "install", "build"}
+_AUTOMATIC = {"open", "agent", "install", "build"}
 _INSTALL_NAMES = {"setup.py", "package.json", "composer.json", "Gemfile", "extconf.rb"}
 _TEST_DIRECTORIES = {"test", "tests", "__tests__", "spec", "specs", "testdata", "testing", "fixtures", "examples", "example", "e2e", "benchmarks"}
 # ``name_test.ext`` covers Go, Python and Ruby tests and fixtures beside them (utf16_test.dll).
@@ -144,6 +145,8 @@ def section(finding):
         return "tests"
     if rule_id.startswith("SEC"):
         return "secrets"
+    if rule_id.startswith("AGT") or rules_agent.kind(Path(finding.path)):
+        return "agent"
     if rule_id.startswith("GHA") or ".github" in path.parts or name in {"action.yml", "action.yaml"}:
         return "ci"
     kind = rules_autoexec.kind(Path(finding.path))

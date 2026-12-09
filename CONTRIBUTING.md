@@ -32,6 +32,7 @@ python -m aeppo scan .   # aeppo scans itself; .aeppo.toml excludes the corpus
 | `aeppo/rules_autoexec.py` | Files that run on open, build or install |
 | `aeppo/inventory.py` | `aeppo inventory`: installed tools and extensions |
 | `aeppo/mcp.py` | MCP server configs of AI agents, read for `aeppo inventory` |
+| `aeppo/rules_agent.py` | AI agent files in a repository (instructions, agent settings, project MCP servers): AGT001-AGT007 |
 | `aeppo/credentials.py` | Credentials on disk (places, kinds and counts, never values), read for `aeppo inventory` |
 | `aeppo/persistence.py` | Startup items, shell startup files and global git config, read for `aeppo inventory` |
 | `aeppo/sandbox.py` | `aeppo try`: the Docker sandbox, strace reading and the TRY rules |

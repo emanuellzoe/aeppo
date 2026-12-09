@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Iterable, List, Optional, Set, Tuple, Union
 
-from aeppo import rules_actions, rules_autoexec, rules_code, rules_deps, rules_js, rules_opaque, rules_python, rules_secrets, rules_shell
+from aeppo import rules_actions, rules_agent, rules_autoexec, rules_code, rules_deps, rules_js, rules_opaque, rules_python, rules_secrets, rules_shell
 from aeppo.findings import RULES, SEVERITY_ORDER, Finding, Rule, make_finding as _finding  # noqa: F401
 from aeppo.rules_js import _JS_EXTENSIONS
 
@@ -26,7 +26,7 @@ _SOURCE_EXTENSIONS = {".py"} | _JS_EXTENSIONS
 # matched by name in ``_supported``.
 _CONFIG_EXTENSIONS = {".yaml", ".yml", ".toml", ".json", ".ini", ".cfg", ".env"}
 _MANIFEST_NAMES = {"requirements.txt", "package.json"}
-_ENTERED_HIDDEN_DIRECTORIES = {".github", ".vscode", ".devcontainer", ".cargo", ".mvn"}
+_ENTERED_HIDDEN_DIRECTORIES = {".github", ".vscode", ".devcontainer", ".cargo", ".mvn"} | rules_agent.HIDDEN_DIRECTORIES
 # Files read inside the hidden directories above (other than .github).
 _HIDDEN_DIRECTORY_KINDS = {"vscode_tasks", "vscode_settings", "devcontainer", "cargo_config", "build_wrapper"}
 _IGNORED_DIRECTORIES = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules"}
@@ -42,6 +42,7 @@ def _supported(path):
         or name.startswith(".env.")
         or (not path.suffix and rules_shell.is_shell_script(path))
         or rules_autoexec.kind(path) is not None
+        or rules_agent.kind(path) is not None
         or rules_code.language(path) is not None
     )
 
@@ -107,14 +108,21 @@ def _candidate_files(target):
         relative = Path(directory).relative_to(target).parts
         hidden_root = next((part for part in relative if part in _ENTERED_HIDDEN_DIRECTORIES), None)
         if hidden_root == ".github":
-            subdirectories[:] = ["workflows"] if relative[-1] == ".github" and "workflows" in subdirectories else []
+            # Workflows, and the instruction files Copilot reads.
+            subdirectories[:] = [name for name in ("workflows", "instructions", "prompts") if name in subdirectories] if relative[-1] == ".github" else []
             if relative[-1] == "workflows":
                 candidates.extend(Path(directory, name) for name in files if Path(name).suffix.lower() in {".yml", ".yaml"} and Path(directory, name).is_file())
+            else:
+                candidates.extend(Path(directory, name) for name in files if rules_agent.kind(Path(directory, name)) and Path(directory, name).is_file())
+            continue
+        if hidden_root in rules_agent.HIDDEN_DIRECTORIES:
+            subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
+            candidates.extend(Path(directory, name) for name in files if rules_agent.kind(Path(directory, name)) and Path(directory, name).is_file())
             continue
         if hidden_root:
             # .vscode and .cargo: top level only. .devcontainer: named sub-configs. .mvn: wrapper/.
             subdirectories[:] = [] if hidden_root in {".vscode", ".cargo"} else [name for name in subdirectories if not name.startswith(".")]
-            candidates.extend(Path(directory, name) for name in files if rules_autoexec.kind(Path(directory, name)) in _HIDDEN_DIRECTORY_KINDS and Path(directory, name).is_file())
+            candidates.extend(Path(directory, name) for name in files if (rules_autoexec.kind(Path(directory, name)) in _HIDDEN_DIRECTORY_KINDS or rules_agent.kind(Path(directory, name))) and Path(directory, name).is_file())
             continue
         subdirectories[:] = [name for name in subdirectories if name in _ENTERED_HIDDEN_DIRECTORIES or (not name.startswith(".") and name not in _IGNORED_DIRECTORIES)]
         for name in files:
@@ -176,6 +184,15 @@ def scan_file(path: Union[str, Path], honor_suppressions: bool = True) -> List[F
     display_path = str(file_path)
     suffix = file_path.suffix.lower()
     findings = rules_secrets.secret_findings(display_path, lines)
+    agent_kind = rules_agent.kind(file_path)
+    if agent_kind:
+        # Files an AI agent reads or loads when the folder is opened with it.
+        for line_number, rule_id, severity, message in rules_agent.scan(agent_kind, lines, file_path):
+            finding = _finding(display_path, line_number, rule_id, message)
+            if severity:
+                finding.severity = severity
+            findings.append(finding)
+        return _finalize(findings, lines, honor_suppressions)
     if suffix in _DOCUMENT_EXTENSIONS:
         return _finalize(findings, lines, honor_suppressions)
     code_language = rules_code.language(file_path)
