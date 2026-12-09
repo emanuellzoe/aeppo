@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.24.0 (2026-12-09)
 
 - `aeppo check` reads the files an AI agent follows when you open a repository with it (`CLAUDE.md`, `AGENTS.md`, `SKILL.md`, Cursor/Windsurf/Cline/Kiro rules, Copilot instructions and prompts, `.claude/commands` and `agents`), `.claude/settings.json` hooks and permissions, Claude Code plugin and Cursor hook files, the files `CLAUDE.md` imports with `@path`, `allowed-tools` in skill and command frontmatter, VS Code chat auto-approve settings, and project MCP configs, and reports them in a new section, "Opening it with an AI agent": instructions to download and run a script (`AGT001`), to read and send secrets (`AGT002`, DANGER), to act behind the user's back or skip confirmations (`AGT003`), invisible characters (`AGT004`, DANGER), instructions hidden in HTML comments (`AGT005`), hooks and broad pre-approvals (`AGT006`) and project MCP servers that start a program (`AGT007`), plus `MCP001`-`MCP004`. Wording rules skip code, tables, quoted examples and descriptions of attacks, so security guides and bug bounty skills are not reported.
 
