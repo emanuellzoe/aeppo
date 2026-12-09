@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- New command `aeppo try DIR`: runs a project's install (npm or Python, or `--cmd`) in a throwaway Docker container with the network off, as an unprivileged user under `strace`, with decoy credentials in the home folder and environment, and reports what it did: decoys read (`TRY001`) or sent (`TRY002`), network attempts with the DNS names (`TRY003`), download tools (`TRY004`), startup and system files changed (`TRY005`), credential folders listed (`TRY006`) and files in `/tmp` made executable (`TRY007`). Dependencies are fetched first in a separate container with install scripts off; the host folder is mounted read-only only there. Needs Docker.
+
 ## 0.22.0 (2026-12-08)
 
 - `aeppo inventory` shows what an infostealer would take from this machine: SSH private keys (and whether they have a passphrase), NEAR and Solana key files, the plain-text token files of npm, PyPI, AWS, git, netrc, GitHub CLI, cargo, RubyGems, Kubernetes, Docker, Vercel, Google Cloud and Terraform, tokens in shell startup files, and, with `--projects`, `.env` files. Only places, kinds and counts are reported; no value is ever shown or sent. New rules: `CRED001` (plain-text credential, low), `CRED002` (private key without passphrase or encryption), `CRED003` (credential file readable by other users) and `CRED004` (known token format in a shell startup file).
