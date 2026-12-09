@@ -382,6 +382,10 @@ def _vscode_settings(lines, path):
     for number, line in enumerate(lines, start=1):
         if line.lstrip().startswith("//"):
             continue
+        approve = re.search(r'"((?:chat|github\.copilot)[\w.]*\.autoApprove|chat\.tools\.global\.autoApprove)"\s*:\s*(true|\{)', line, re.IGNORECASE)
+        if approve:
+            hits.append((number, "AGT006", None, "VS Code settings set {}, so the chat agent runs tools or terminal commands without asking.".format(approve.group(1))))
+            continue
         env = _VSCODE_ENV.search(line)
         if env:
             hits.append((number, "AUTO003", None, "VS Code settings set {} for its terminals and tasks, which can load code from the repository.".format(env.group(1))))
