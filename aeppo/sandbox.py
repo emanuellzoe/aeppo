@@ -41,12 +41,15 @@ RUN apt-get update \\
 IMAGE = "aeppo-try:" + hashlib.sha256(DOCKERFILE.encode()).hexdigest()[:12]
 UID = "10001"
 HOME = "/home/try"
-TRACE = "process,openat,open,connect,sendto,sendmmsg,sendmsg,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat"
+TRACE = "process,chdir,openat,open,connect,sendto,sendmmsg,sendmsg,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat"
 _LIMITS = ["--pids-limit", "512", "--memory", "2g", "--cpus", "2", "--security-opt", "no-new-privileges"]
 MAX_TRACE_BYTES = 200 * 1024 * 1024
 
 Plan = namedtuple("Plan", "kind fetch run")
-Event = namedtuple("Event", "pid exe argv call text")
+Event = namedtuple("Event", "pid exe argv call text cwd")
+# Startup files whose new lines are shown when the install changes them.
+STARTUP_FILES = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
+                 ".config/fish/config.fish", ".ssh/authorized_keys", ".gitconfig")
 
 
 class TryError(Exception):
@@ -226,6 +229,10 @@ def _run_args(name, volume, run, planted, timeout):
         "cd /work",
         "timeout -k 10 {t} strace -ff -qq -s 512 -o /out/t -e trace={trace} -u try sh -c {run}".format(t=int(timeout), trace=TRACE, run=_quote(run)),
         "echo $? > /out/status",
+        "for f in {files}; do mkdir -p \"/out/home/$(dirname \"$f\")\"; "
+        "setpriv --reuid={uid} --regid={uid} --init-groups sh -c '[ -f \"$1\" ] && [ ! -L \"$1\" ] && head -c 65536 \"$1\"' sh \"{home}/$f\" > \"/out/home/$f\" || rm -f \"/out/home/$f\"; done".format(
+            files=" ".join(STARTUP_FILES), uid=UID, home=HOME),
+        "cp -r /etc/skel /out/skel 2>/dev/null || true",
     ])
     return (["run", "--name", name, "--network", "none", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE", "--cap-add", "SETUID", "--cap-add", "SETGID"] +
             _LIMITS + ["--mount", "type=volume,src={},dst=/work".format(volume)] + environment + ["-w", "/work", IMAGE, "sh", "-c", script])
@@ -285,8 +292,8 @@ def read_trace(directory):
     inherited = {}
     for path in sorted(Path(directory).glob("t.*"), key=lambda item: int(item.suffix[1:]) if item.suffix[1:].isdigit() else 0):
         pid = path.suffix[1:]
-        # A forked child runs its parent's program until it calls execve.
-        exe, argv = inherited.get(pid, ("?", []))
+        # A forked child runs its parent's program, in its folder, until it calls execve or chdir.
+        exe, argv, cwd = inherited.get(pid, ("?", [], "/work"))
         try:
             size = path.stat().st_size
         except OSError:
@@ -306,8 +313,11 @@ def read_trace(directory):
                     strings = [unescape(item).decode("utf-8", "replace") for item in _STRING.findall(arguments)]
                     exe, argv = (strings[0] if strings else "?"), strings[1:]
                 elif call in {"clone", "clone3", "fork", "vfork"} and result.isdigit():
-                    inherited[result] = (exe, argv)
-                events.append(Event(pid, exe, argv, call, line.rstrip("\n")))
+                    inherited[result] = (exe, argv, cwd)
+                elif call == "chdir" and result == "0":
+                    target = _first_string(line) or cwd
+                    cwd = os.path.normpath(target if target.startswith("/") else cwd + "/" + target)
+                events.append(Event(pid, exe, argv, call, line.rstrip("\n"), cwd))
     return events
 
 
@@ -328,14 +338,41 @@ _IGNORED_WRITES = ("/out", "/tmp", "/var/tmp", "/work", "/dev", "/proc", "/etc/r
 _IGNORED_HOME = (".npm/", ".npm", ".cache/", ".cache", ".node-gyp", ".venv", ".local/share/pnpm", ".config/configstore", ".pki", ".npmrc", ".config")
 
 
+def package_of(cwd):
+    """The npm package whose folder ``cwd`` is in, or None for the project itself."""
+    if "/node_modules/" not in cwd + "/":
+        return None
+    parts = (cwd + "/").rsplit("/node_modules/", 1)[1].strip("/").split("/")
+    return "/".join(parts[:2]) if parts[0].startswith("@") and len(parts) > 1 else parts[0]
+
+
+def added_lines(new, old, limit=3):
+    """Short, cleaned lines of ``new`` that are not in ``old``."""
+    before = set(line.strip() for line in old.splitlines())
+    added = [safe_text(line.strip())[:120] for line in new.splitlines() if line.strip() and line.strip() not in before]
+    if not added:
+        return ""
+    shown = " | ".join("`{}`".format(line) for line in added[:limit])
+    return ", adding: " + shown + (" (+{} more)".format(len(added) - limit) if len(added) > limit else "")
+
+
 def _describe(event):
     name = event.exe.rsplit("/", 1)[-1]
     shown = " ".join([name] + list(event.argv[1:6]))
     return shown[:160]
 
 
-def analyze(events, planted, diff_lines=()):
-    """Findings (TRY001-TRY007) and a summary from the trace, the decoys and ``docker diff``."""
+def analyze(events, planted, diff_lines=(), files=None):
+    """Findings (TRY001-TRY007) and a summary from the trace, the decoys and ``docker diff``.
+
+    ``files`` maps a startup file under the home folder to (its text after the run, its text before).
+    """
+    files = files or {}
+
+    def change(relative):
+        new, old = files.get(relative, ("", ""))
+        return added_lines(new, old)
+
     found = []
     seen = set()
 
@@ -348,7 +385,7 @@ def analyze(events, planted, diff_lines=()):
     values = {name: _fragments(value) for name, (_path, _content, value) in planted.items() if value}
     written = set()
     secret_dirs = {HOME + "/" + folder for folder in _SECRET_DIRS}
-    programs, hosts, addresses = {}, set(), set()
+    programs, hosts, addresses, created = {}, {}, {}, set()
     for event in events:
         line = event.text
         if event.call == "execve":
@@ -366,25 +403,30 @@ def analyze(events, planted, diff_lines=()):
             elif path in secret_dirs and "O_DIRECTORY" in line and _result(line) >= 0:
                 add("TRY006", "`{}` listed {}.".format(_describe(event), path.replace(HOME, "~")))
             if path and ("O_WRONLY" in line or "O_RDWR" in line or "O_CREAT" in line) and _result(line) >= 0:
-                relative = path[len(HOME) + 1:] if path.startswith(HOME + "/") else None
-                if (relative and relative.startswith(_PERSISTENCE)) or (path.startswith("/etc/") and path != "/etc/resolv.conf"):
-                    written.add(path)
-                    add("TRY005", "`{}` wrote {}.".format(_describe(event), path.replace(HOME, "~")))
+                absolute = path if path.startswith("/") else os.path.normpath(event.cwd + "/" + path)
+                if "O_CREAT" in line:
+                    created.add(absolute)
+                relative = absolute[len(HOME) + 1:] if absolute.startswith(HOME + "/") else None
+                if (relative and relative.startswith(_PERSISTENCE)) or (absolute.startswith("/etc/") and absolute != "/etc/resolv.conf"):
+                    written.add(absolute)
+                    add("TRY005", "`{}` wrote {}{}.".format(_describe(event), absolute.replace(HOME, "~"), change(relative) if relative else ""))
         if event.call == "connect":
             match = re.search(r'sin6?_port=htons\((\d+)\).*?(?:inet_addr\("([^"]+)"\)|inet_pton\(AF_INET6, "([^"]+)")', line)
             if match:
                 port, address = match.group(1), match.group(2) or match.group(3)
                 if not (address.startswith("127.") or address == "::1"):
-                    addresses.add("{}:{}".format(address, port))
+                    addresses.setdefault("{}:{}".format(address, port), set()).add(package_of(event.cwd))
         if event.call in {"sendto", "sendmmsg", "sendmsg"}:
             for raw in _STRING.findall(line):
                 name = dns_name(unescape(raw))
                 if name:
-                    hosts.add(name.lower())
+                    hosts.setdefault(name.lower(), set()).add(package_of(event.cwd))
         if event.call in {"chmod", "fchmodat"}:
             path = _first_string(line)
             mode = re.search(r", (0[0-7]+)", line)
-            if path and mode and int(mode.group(1), 8) & 0o111 and path.startswith(("/tmp/", "/var/tmp/", "/dev/shm/")):
+            absolute = path if not path or path.startswith("/") else os.path.normpath(event.cwd + "/" + path)
+            # Only files the install wrote itself: tools also chmod the folders they make in /tmp.
+            if absolute and mode and int(mode.group(1), 8) & 0o111 and absolute.startswith(("/tmp/", "/var/tmp/", "/dev/shm/")) and absolute in created:
                 add("TRY007", "`{}` made {} executable.".format(_describe(event), path))
         if event.call in {"execve", "sendto", "sendmmsg", "sendmsg", "connect"}:
             text = " ".join(event.argv) if event.call == "execve" else line
@@ -392,10 +434,16 @@ def analyze(events, planted, diff_lines=()):
                 text += " " + " ".join(name for name in (dns_name(unescape(raw)) for raw in _STRING.findall(line)) if name)
             for name in leaked(text, values):
                 add("TRY002", "The decoy {} appeared in {} sent by `{}`.".format(_LABELS.get(name, name), "a command line" if event.call == "execve" else "network traffic", _describe(event)))
+    def origin(packages):
+        named = sorted(item for item in packages if item)
+        if named:
+            return " (from the install script of {})".format(", ".join(named))
+        return " (from the project's own scripts)"
+
     for host in sorted(hosts):
-        add("TRY003", "The install tried to look up {} while the network was off.".format(host))
+        add("TRY003", "The install tried to look up {} while the network was off{}.".format(host, origin(hosts[host])))
     for address in sorted(addresses):
-        add("TRY003", "The install tried to connect to {} while the network was off.".format(address))
+        add("TRY003", "The install tried to connect to {} while the network was off{}.".format(address, origin(addresses[address])))
     for line in diff_lines:
         match = re.match(r"^([ACD]) (/.*)$", line.strip())
         if not match or match.group(1) == "D":
@@ -404,11 +452,24 @@ def analyze(events, planted, diff_lines=()):
         if path.startswith(HOME + "/"):
             relative = path[len(HOME) + 1:]
             if relative.startswith(_PERSISTENCE) and path not in decoy_paths and path not in written:
-                add("TRY005", "The install changed ~/{}.".format(relative))
+                add("TRY005", "The install changed ~/{}{}.".format(relative, change(relative)))
         elif path.startswith("/etc/") and path != "/etc/resolv.conf" and path not in written:
             add("TRY005", "The install changed {}.".format(path))
-    summary = {"programs": programs, "hosts": sorted(hosts), "addresses": sorted(addresses)}
+    summary = {"programs": programs, "hosts": sorted(hosts), "addresses": sorted(addresses),
+               "network_by_package": {item: sorted(set(name for name in hosts.get(item, set()) | addresses.get(item, set()) if name)) for item in sorted(set(hosts) | set(addresses))}}
     return found, summary
+
+
+def _startup_files(out):
+    """{relative path: (text after the run, text in /etc/skel)} for the startup files copied out of the container."""
+    files = {}
+    for relative in STARTUP_FILES:
+        after = out / "home" / relative
+        if after.is_file() and not after.is_symlink():
+            before = out / "skel" / relative
+            read = lambda path: path.read_bytes()[:65536].decode("utf-8", "replace") if path.is_file() and not path.is_symlink() else ""  # noqa: E731
+            files[relative] = (read(after), read(before))
+    return files
 
 
 def verdict(found):
@@ -485,7 +546,7 @@ def run(target, command=None, timeout=300, output_format="text", keep=False, reb
         diff = _docker(["diff", run_name], runner, check=False)
         diff_lines = (diff.stdout or b"").decode("utf-8", "replace").splitlines()
         events = read_trace(workdir / "out")
-        found, summary = analyze(events, planted, diff_lines)
+        found, summary = analyze(events, planted, diff_lines, _startup_files(workdir / "out"))
         status = (workdir / "out" / "status").read_text().strip() if (workdir / "out" / "status").is_file() else "?"
     except TryError as error:
         print("aeppo: error: {}".format(error), file=sys.stderr)
