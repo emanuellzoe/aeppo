@@ -243,7 +243,7 @@ aeppo try ./project --format json --timeout 120
 
 `aeppo try` needs Docker (Docker Desktop on macOS and Windows). It is the dynamic counterpart of `aeppo check`: instead of reading the code, it runs the install where nothing is at stake and watches it.
 
-1. **Fetch, network on, nothing from the project runs.** The project folder is mounted read-only and copied into a Docker volume, and its dependencies are downloaded with scripts disabled: `npm ci --ignore-scripts` when there is a lockfile, `npm install --ignore-scripts` otherwise (the project's `.npmrc` is set aside), or `pip download --only-binary=:all:` for the plain `name==version` requirements of `pyproject.toml` and `requirements*.txt` (local paths, URLs and git links are left to the next step).
+1. **Fetch, network on, nothing from the project runs.** The project folder is mounted read-only and copied into a Docker volume, and its dependencies are downloaded with scripts disabled: `npm ci --ignore-scripts` when there is a lockfile, `npm install --ignore-scripts` otherwise (the project's `.npmrc` is set aside), or, for the plain `name==version` requirements of `pyproject.toml` and `requirements*.txt`, wheels with `pip download --only-binary=:all:` and, for packages that have no wheel, their source release straight from PyPI with its SHA-256 checked. Dependencies are followed through the metadata in those files (and the `install_requires` text of old source releases), so nothing is built while the network is on; local paths, URLs and git links are left to the next step.
 2. **Run, network off.** A second container with `--network none` and no host folder runs the install scripts (`npm rebuild` and `prepare`, or `pip install --no-index .`) and then your `--cmd` if you gave one (a folder that is neither an npm nor a Python project runs only `--cmd`), as an unprivileged user named `dev` on a host named `dev-laptop`, with `/tmp` limited to 512 MB, under `strace` started as root, so the traced code can neither read nor change the trace. Decoy credentials with fresh random values wait in the home folder (AWS, SSH key, Solana and NEAR wallets, GitHub CLI, browser passwords) and in the environment (`NPM_TOKEN`, `GITHUB_TOKEN`). DNS queries go to a resolver that never answers, so the names the code tried to reach are still recorded.
 3. **Report.** Which decoys were read or sent (also as a 12-character piece or base64), which known credential locations it looked for even when they do not exist (SSH keys, cloud and developer tokens, wallets, browser profiles, keychains, chat sessions, shell history), which processes it left running, which hosts and addresses it tried and which package's install script tried them, which download tools it ran, which startup files it changed and the lines it added to them (from the trace and `docker diff`), and the last lines of its output with terminal control characters removed. Both containers and the volume are removed afterwards unless you pass `--keep`.
 
@@ -252,10 +252,10 @@ aeppo try ./project --format json --timeout 120
 | `TRY001` | A decoy credential file was read (high, `DANGER`) |
 | `TRY002` | A decoy value appeared in network traffic or a command line (high, `DANGER`) |
 | `TRY003` | A DNS lookup or connection was attempted while the network was off (medium) |
-| `TRY004` | `curl`, `wget`, `nc`, `base64` and similar tools, or a download-and-run command, were run (medium) |
+| `TRY004` | `curl` or `wget` with a URL, `nc`, `socat`, `ssh`, decoding with `base64 -d` or `openssl enc -d`, or a download-and-run command (medium); version and help checks are not reported |
 | `TRY005` | A shell startup file, `~/.ssh/authorized_keys`, `~/.gitconfig` or a file in `/etc` was changed (medium) |
 | `TRY006` | A credential folder (`~/.ssh`, `~/.aws`, wallet folders) was listed (medium) |
-| `TRY007` | A file the install wrote in `/tmp` was made executable (medium) |
+| `TRY007` | A file the install wrote in `/tmp` was made executable and run (medium) |
 | `TRY008` | Three or more credential locations of at least two kinds were looked for, existing or not (high, `DANGER`); fewer are reported as `TRY006` |
 | `TRY009` | A process was still running after the install finished (medium) |
 

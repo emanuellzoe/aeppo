@@ -5,6 +5,7 @@ Docker is replaced by a fake runner and traces are written by hand in strace's f
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,7 +41,8 @@ class PlanTests(unittest.TestCase):
         write(self.root / "requirements.txt", "requests==2.32.0\n-e .\n./local\ngit+https://example.invalid/r.git\n--index-url https://example.invalid/simple\n")
         plan = sandbox.plan(self.root)
         self.assertEqual(plan.kind, "python")
-        self.assertIn("--only-binary=:all:", plan.fetch)
+        self.assertIn("--only-binary=:all:", plan.fetch)  # inside the fetch script
+        self.assertIn("pypi.org/pypi/", plan.fetch)  # source-only packages are downloaded, not built
         for kept in ("'setuptools>=61'", "'httpx>=0.27'", "'requests==2.32.0'"):
             self.assertIn(kept, plan.fetch)
         for dropped in ("example.invalid", "-e", "./local", "-r "):
@@ -107,6 +109,24 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(sandbox.dns_name(packet), "exfil.example.invalid")
         self.assertIsNone(sandbox.dns_name(b"GET / HTTP/1.1\r\n"))
 
+    def test_tools_and_droppers_need_real_use(self):
+        planted = sandbox.decoys()
+        with tempfile.TemporaryDirectory() as directory:
+            write(Path(directory) / "t.1", "\n".join([
+                'execve("/usr/bin/sh", ["sh", "-c", "x"], 0x1 /* 3 vars */) = 0',
+                'clone(child_stack=NULL, flags=SIGCHLD) = 2', 'clone(child_stack=NULL, flags=SIGCHLD) = 3', 'clone(child_stack=NULL, flags=SIGCHLD) = 4',
+                'clone(child_stack=NULL, flags=SIGCHLD) = 5',
+                # pip unpacking an archive keeps its modes; nothing is run from /tmp.
+                'openat(AT_FDCWD, "/tmp/pip-install-1/demo/setup.py", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3',
+                'chmod("/tmp/pip-install-1/demo/setup.py", 0755) = 0',
+            ]) + "\n")
+            write(Path(directory) / "t.2", 'execve("/usr/bin/curl", ["curl", "--version"], 0x1 /* 3 vars */) = 0\n')
+            write(Path(directory) / "t.3", 'execve("/usr/bin/openssl", ["openssl", "x509", "-noout", "-in", "/etc/ssl/certs/ca.crt"], 0x1 /* 3 vars */) = 0\n')
+            write(Path(directory) / "t.4", 'execve("/usr/bin/wget", ["wget", "-V"], 0x1 /* 3 vars */) = 0\n')
+            write(Path(directory) / "t.5", 'execve("/usr/bin/openssl", ["openssl", "enc", "-d", "-aes-256-cbc", "-in", "blob"], 0x1 /* 3 vars */) = 0\n')
+            found, _summary = sandbox.analyze(sandbox.read_trace(directory), planted)
+        self.assertEqual([item.message for item in found], ["The install ran openssl: `openssl enc -d -aes-256-cbc -in blob`."])
+
     def test_package_of_and_added_lines(self):
         self.assertEqual(sandbox.package_of("/work/node_modules/bcrypt"), "bcrypt")
         self.assertEqual(sandbox.package_of("/work/node_modules/@scope/pkg/lib"), "@scope/pkg")
@@ -148,7 +168,9 @@ class TraceTests(unittest.TestCase):
             write(out / "t.12", "\n".join([
                 'openat(AT_FDCWD, "/home/dev/.config/solana/id.json", O_RDONLY) = 3',
                 'execve("/usr/bin/curl", ["curl", "-s", "https://example.invalid/x"], 0x1 /* 9 vars */) = 0',
+                'clone(child_stack=NULL, flags=SIGCHLD) = 14',
             ]) + "\n")
+            write(out / "t.14", 'execve("/tmp/payload", ["/tmp/payload"], 0x1 /* 9 vars */) = 0\n')
             # A dependency's install script runs in its own folder.
             write(out / "t.13", "\n".join([
                 'chdir("/work/node_modules/@demo/native") = 0',
@@ -170,7 +192,7 @@ class TraceTests(unittest.TestCase):
         self.assertIn(("TRY005", "The install changed ~/.zshrc."), messages)
         self.assertIn(("TRY005", "The install changed /etc/cron.d/x."), messages)
         self.assertIn(("TRY006", "`node collect.js` listed ~/.ssh."), messages)
-        self.assertIn(("TRY007", "`node collect.js` made /tmp/payload executable."), messages)
+        self.assertIn(("TRY007", "`node collect.js` wrote /tmp/payload, made it executable and ran it."), messages)
         self.assertEqual(sum(1 for rule, message in messages if "bashrc" in message), 1)  # trace and diff report it once
         self.assertFalse(any("missing" in message or ".npm" in message or "resolv.conf" in message or "dist-info" in message for _rule, message in messages))
         self.assertEqual(summary["network_by_package"]["github.com"], ["@demo/native"])
@@ -305,3 +327,44 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetchScriptTests(unittest.TestCase):
+    """The Python fetch script reads dependencies from archives without building them."""
+
+    def metadata(self):
+        """metadata() of the fetch script, run in a separate isolated interpreter (nothing is fetched)."""
+        import subprocess
+        import sys
+        source = sandbox._PIP_FETCH.split("queue, seen =")[0].replace("os.makedirs(dest, exist_ok=True)", "")
+        harness = tempfile.NamedTemporaryFile("w", suffix=".py", delete=False)
+        harness.write(source + "\nprint(json.dumps(metadata(sys.argv[1])))\n")
+        harness.close()
+        self.addCleanup(os.unlink, harness.name)
+
+        def call(path):
+            result = subprocess.run([sys.executable, "-I", harness.name, path], stdout=subprocess.PIPE, check=True)
+            return json.loads(result.stdout)
+        return call
+
+    def archive(self, directory, name, files):
+        import io
+        import tarfile
+        path = Path(directory) / name
+        with tarfile.open(str(path), "w:gz") as handle:
+            for member, text in files.items():
+                data = text.encode()
+                info = tarfile.TarInfo(member)
+                info.size = len(data)
+                handle.addfile(info, io.BytesIO(data))
+        return str(path)
+
+    def test_requires_from_metadata_or_setup_text(self):
+        metadata = self.metadata()
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(metadata(self.archive(directory, "a-1.tar.gz", {"a-1/PKG-INFO": "Metadata-Version: 2.2\nName: a\nRequires-Dist: b>=1\n"})), ["b>=1"])
+            old = {"w-0.7/PKG-INFO": "Metadata-Version: 1.1\nName: w\n", "w-0.7/setup.py": "setup(name='w', install_requires=['future', \"six>=1\"])\n"}
+            self.assertEqual(metadata(self.archive(directory, "w-0.7.tar.gz", old)), ["future", "six>=1"])
+            cfg = {"c-1/PKG-INFO": "Metadata-Version: 1.0\n", "c-1/setup.cfg": "[options]\ninstall_requires =\n    attrs\n    click>=7\n\n[x]\n"}
+            self.assertEqual(metadata(self.archive(directory, "c-1.tar.gz", cfg)), ["attrs", "click>=7"])
+            self.assertEqual(metadata(str(Path(directory) / "missing.tar.gz")), [])

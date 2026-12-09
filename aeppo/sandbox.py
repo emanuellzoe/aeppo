@@ -97,6 +97,102 @@ def plain_requirements(lines):
     return kept
 
 
+# Runs in the fetch container (aeppo's code, not the project's). Downloads wheels with pip; for a
+# requirement with no wheel, downloads the newest matching source release straight from PyPI and
+# checks its SHA-256, without building it.
+_PIP_FETCH = r"""
+import email.parser, hashlib, io, json, os, re, subprocess, sys, tarfile, urllib.request, zipfile
+from pip._vendor.packaging.requirements import InvalidRequirement, Requirement
+from pip._vendor.packaging.version import InvalidVersion, Version
+dest = "/work/.aeppo-deps"
+os.makedirs(dest, exist_ok=True)
+pip = [sys.executable, "-m", "pip", "download", "--disable-pip-version-check", "--only-binary=:all:", "--no-deps", "-q", "-d", dest]
+
+def canonical(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+def metadata(path):
+    # Requires-Dist from a wheel's METADATA or an sdist's PKG-INFO: read, never built.
+    text = ""
+    try:
+        if path.endswith(".whl") or path.endswith(".zip"):
+            with zipfile.ZipFile(path) as archive:
+                names = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA") or n.count("/") == 1 and n.endswith("/PKG-INFO")]
+                text = archive.read(names[0]).decode("utf-8", "replace") if names else ""
+        elif ".tar" in path or path.endswith(".tgz"):
+            with tarfile.open(path) as archive:
+                top = {m.name.split("/", 1)[-1]: m for m in archive.getmembers() if m.name.count("/") == 1 and m.isfile()}
+                read = lambda name: archive.extractfile(top[name]).read(1 << 20).decode("utf-8", "replace") if name in top else ""
+                text = read("PKG-INFO")
+                found = email.parser.Parser().parsestr(text).get_all("Requires-Dist") or []
+                if found:
+                    return found
+                # Old metadata lists no dependencies: read install_requires as text (never run setup.py).
+                setup_cfg, setup_py = read("setup.cfg"), read("setup.py")
+                block = re.search(r"^install_requires\s*=\s*\n((?:[ \t]+\S.*\n?)+)", setup_cfg, re.MULTILINE)
+                listed = [line.strip() for line in block.group(1).splitlines()] if block else []
+                literal = re.search(r"install_requires\s*=\s*\[(.*?)\]", setup_py, re.DOTALL)
+                listed += re.findall(r"[\"']([^\"']+)[\"']", literal.group(1)) if literal else []
+                return [item for item in listed if item and not item.startswith("#")]
+    except Exception:
+        return []
+    return email.parser.Parser().parsestr(text).get_all("Requires-Dist") or []
+
+def sdist(req):
+    with urllib.request.urlopen("https://pypi.org/pypi/%s/json" % req.name, timeout=60) as response:
+        releases = json.load(response)["releases"]
+    best = None
+    for text, files in releases.items():
+        try:
+            version = Version(text)
+        except InvalidVersion:
+            continue
+        found = [f for f in files if f.get("packagetype") == "sdist" and not f.get("yanked")]
+        if found and not version.is_prerelease and version in req.specifier and (best is None or version > best[0]):
+            best = (version, found[0])
+    if best is None:
+        print("aeppo: no wheel or source release for %s" % req)
+        return None
+    target = os.path.join(dest, os.path.basename(best[1]["filename"]))
+    with urllib.request.urlopen(best[1]["url"], timeout=120) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != best[1]["digests"]["sha256"]:
+        print("aeppo: checksum mismatch for %s, skipped" % best[1]["filename"])
+        return None
+    with open(target, "wb") as handle:
+        handle.write(data)
+    print("aeppo: fetched the source release %s (built later, with the network off)" % best[1]["filename"])
+    return target
+
+queue, seen = [(item, set()) for item in sys.argv[1:]], set()
+while queue and len(seen) < 500:
+    item, parent_extras = queue.pop(0)
+    try:
+        req = Requirement(item)
+    except InvalidRequirement:
+        continue
+    if req.marker and not any(req.marker.evaluate({"extra": extra}) for extra in (parent_extras or {""})):
+        continue
+    name = canonical(req.name)
+    if name in seen:
+        continue
+    seen.add(name)
+    before = set(os.listdir(dest))
+    req.marker = None
+    path = None
+    if subprocess.call(pip + [str(req)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+        new = sorted(set(os.listdir(dest)) - before)
+        path = os.path.join(dest, new[0]) if new else None
+    else:
+        try:
+            path = sdist(req)
+        except Exception as error:
+            print("aeppo: could not fetch %s: %s" % (item, error))
+    for dependency in metadata(path) if path else []:
+        queue.append((dependency, set(req.extras) | {""}))
+"""
+
+
 def _quote(value):
     return "'" + value.replace("'", "'\"'\"'") + "'"
 
@@ -134,8 +230,9 @@ def _install_plan(project):
             packages += plain_requirements(_pyproject_requirements((project / "pyproject.toml").read_text(encoding="utf-8", errors="replace")))
         for name in requirement_files:
             packages += plain_requirements((project / name).read_text(encoding="utf-8", errors="replace").splitlines())
-        # Only wheels, only plain names: nothing from the project (setup.py, local paths, git links) runs while the network is on.
-        fetch = "python3 -m pip download --disable-pip-version-check --only-binary=:all: -d /work/.aeppo-deps " + " ".join(_quote(item) for item in packages)
+        # Only plain names, and nothing is built: wheels through pip, source-only packages as files from
+        # PyPI. Their setup.py runs in the traced step, with the network off.
+        fetch = "python3 -c {} {}".format(_quote(_PIP_FETCH), " ".join(_quote(item) for item in packages))
         install = " ".join(["-r " + _quote(name) for name in requirement_files] + (["."] if has_package else []))
         run = "python3 -m venv {home}/.venv && {home}/.venv/bin/pip install --disable-pip-version-check --no-index --find-links /work/.aeppo-deps {install}".format(home=HOME, install=install)
         return Plan("python", fetch, run)
@@ -415,6 +512,24 @@ _IGNORED_WRITES = ("/out", "/tmp", "/var/tmp", "/work", "/dev", "/proc", "/etc/r
 _IGNORED_HOME = (".npm/", ".npm", ".cache/", ".cache", ".node-gyp", ".venv", ".local/share/pnpm", ".config/configstore", ".pki", ".npmrc", ".config")
 
 
+_INFO_ARGUMENTS = {"-v", "-V", "--version", "-version", "version", "-h", "--help", "-help", "help"}
+
+
+def _uses_network_or_decodes(name, arguments):
+    """Whether a run of a download/network tool did more than print its version or help."""
+    plain = [item for item in arguments if item]
+    if not plain or all(item in _INFO_ARGUMENTS for item in plain):
+        return False
+    if name in {"curl", "wget"}:
+        return any("://" in item or re.match(r"^[\w.-]+\.[a-z]{2,}(/|:|$)", item) for item in plain if not item.startswith("-"))
+    if name == "openssl":
+        # Certificates and digests are everyday uses; connections and decryption are not.
+        return bool(plain) and plain[0] in {"s_client", "enc", "base64", "aes-256-cbc", "aes-128-cbc", "des3"} and (plain[0] == "s_client" or any(item in {"-d", "-D", "--decode"} for item in plain))
+    if name in {"base64", "xxd"}:
+        return any(item in {"-d", "-D", "--decode", "-r"} for item in plain)
+    return True
+
+
 def package_of(cwd):
     """The npm package whose folder ``cwd`` is in, or None for the project itself."""
     if "/node_modules/" not in cwd + "/":
@@ -464,13 +579,16 @@ def analyze(events, planted, diff_lines=(), files=None):
     secret_dirs = {HOME + "/" + folder for folder in _SECRET_DIRS}
     programs, hosts, addresses, created = {}, {}, {}, set()
     probes = {}  # program -> {path: category}
+    made_executable = {}  # path -> program that made it executable
+    executed = set()
     for event in events:
         line = event.text
         if event.call == "execve":
             name = event.exe.rsplit("/", 1)[-1]
             programs[name] = programs.get(name, 0) + 1
+            executed.add(event.exe)
             joined = " ".join(event.argv)
-            if name in _TOOLS:
+            if name in _TOOLS and _uses_network_or_decodes(name, event.argv[1:]):
                 add("TRY004", "The install ran {}: `{}`.".format(name, _describe(event)))
             elif persistence._DOWNLOAD_AND_RUN.search(joined):
                 add("TRY004", "The install ran a download-and-run command: `{}`.".format(_describe(event)))
@@ -513,13 +631,18 @@ def analyze(events, planted, diff_lines=(), files=None):
             absolute = path if not path or path.startswith("/") else os.path.normpath(event.cwd + "/" + path)
             # Only files the install wrote itself: tools also chmod the folders they make in /tmp.
             if absolute and mode and int(mode.group(1), 8) & 0o111 and absolute.startswith(("/tmp/", "/var/tmp/", "/dev/shm/")) and absolute in created:
-                add("TRY007", "`{}` made {} executable.".format(_describe(event), path))
+                made_executable.setdefault(absolute, _describe(event))
         if event.call in {"execve", "sendto", "sendmmsg", "sendmsg", "connect"}:
             text = " ".join(event.argv) if event.call == "execve" else line
             if event.call != "execve":
                 text += " " + " ".join(name for name in (dns_name(unescape(raw)) for raw in _STRING.findall(line)) if name)
             for name in leaked(text, values):
                 add("TRY002", "The decoy {} appeared in {} sent by `{}`.".format(_LABELS.get(name, name), "a command line" if event.call == "execve" else "network traffic", _describe(event)))
+    # A program written to a temporary folder, made executable and run: a dropper. Archives that
+    # are only unpacked (pip, npm) keep their files' modes and are not run from there.
+    for path, program in sorted(made_executable.items()):
+        if path in executed:
+            add("TRY007", "`{}` wrote {}, made it executable and ran it.".format(program, path))
     for program, paths in sorted(probes.items()):
         categories = sorted(set(paths.values()))
         listed = ", ".join(path.replace(HOME, "~") for path in sorted(paths)[:6]) + (", ..." if len(paths) > 6 else "")

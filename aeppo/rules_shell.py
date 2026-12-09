@@ -99,7 +99,10 @@ def is_shell_script(path):
     return head.startswith(b"#!") and has_shell_shebang(head.split(b"\n", 1)[0].decode("utf-8", "replace"))
 
 
-_PRINT_COMMAND = re.compile(r"^(?:echo|printf)\b")
+# echo/printf and the message helpers scripts define for themselves (die "...", warn "...").
+_PRINT_COMMAND = re.compile(
+    r"^(?:echo|printf|die|fail|fatal|abort|warn|warning|info|error|err|msg|message|note|notice|say|usage|debug|status|step"
+    r"|log(?:_\w+)?|print_\w+|_?(?:die|warn|info|err|log|msg)_?\w*)\b(?!\s*\(\))")
 
 
 def _mask_quoted_text(line):
