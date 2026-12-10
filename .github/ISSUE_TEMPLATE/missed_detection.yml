@@ -1,0 +1,36 @@
+name: Missed detection
+description: aeppo did not report something risky.
+labels: [missed-detection]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please send an inert sample: harmless commands (`echo hi`), hosts on `.invalid`, addresses such as `192.0.2.1`.
+        Do not attach real malware or live credentials. For a vulnerability in aeppo itself, use private reporting (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: aeppo version
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      placeholder: aeppo check ./project
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Inert sample
+      description: The smallest file or snippet that shows the pattern, and its file name.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should be reported
+      description: What the pattern does and why it is risky (a link to a write-up or advisory helps).
+    validations:
+      required: true
