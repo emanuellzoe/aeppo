@@ -4,6 +4,7 @@ All notable changes to aeppo. Versions follow [Semantic Versioning](https://semv
 
 ## Unreleased
 
+- Added `aeppo dashboard REPORT.json --output dashboard.html`: an offline, read-only HTML viewer for saved `scan`, `check` and `inventory` JSON reports, and `aeppo dashboard --watch` for aeppo watch's latest check, history and startup items. It shows severity totals, search, severity/rule filters and finding details; a `check` report adds its verdict and a section filter and keeps `aeppo check`'s order (what runs on its own first, tests last); an `inventory` report adds its verdict and the sources that were checked. No server, external assets, or project code execution; report strings are treated as untrusted text, tables are HTML-escaped, and the page uses a restrictive Content Security Policy.
 - Documentation: the README describes aeppo as it is now (check, scan, inventory, watch, try) and marks it as beta with advice to pin versions; `SECURITY.md` covers `aeppo try` and the `git ls-files` call; issue templates for false alarms, missed detections and bugs.
 
 ## 0.25.1 (2026-12-10)
