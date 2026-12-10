@@ -90,7 +90,12 @@ class ContainerTests(unittest.TestCase):
         script = args[-1]
         self.assertIn("strace -ff", script)
         self.assertIn("-u dev", script)
-        self.assertIn("mkdir -m 700 /out", script)
+        # The trace is bounded by a tmpfs during the run and kept in a root-only volume afterwards.
+        self.assertIn("/out:rw,noexec,nosuid,size=300m,mode=0700", args)
+        self.assertIn("type=volume,src=aeppo-try-trace,dst=/trace", args)
+        self.assertTrue(script.rstrip().endswith("cp -a /out/. /trace/"))
+        self.assertLess(script.index("chmod 700 /trace"), script.index("strace -ff"))  # private before the project runs
+        self.assertIn("echo $? > /trace/status", script)  # not on the trace tmpfs, which may be full
         self.assertIn("nameserver 127.0.0.1", script)
         self.assertIn(planted["aws"][2], script)  # written by the setup step, before tracing starts
 
@@ -236,6 +241,22 @@ class TraceTests(unittest.TestCase):
             write(Path(directory) / "t.2", 'execve("/usr/bin/sleep", ["sleep", "999"], 0x1 /* 3 vars */) = 0\n')
             self.assertEqual(sandbox.read_trace(directory).running, ())
 
+    def test_full_trace_tmpfs_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write(Path(directory) / "t.1", 'execve("/usr/bin/sh", ["sh"], 0x1 /* 3 vars */) = 0\nclone(child_stack=NULL, flags=SIGCHLD) = 2\n+++ exited with 0 +++\n' + "x" * 10)
+            write(Path(directory) / "t.2", 'execve("/usr/local/bin/node", ["node", "flood.js"], 0x1 /* 3 vars */) = 0\n')  # its exit line was never written
+            limit = sandbox.MAX_TRACE_BYTES
+            try:
+                sandbox.MAX_TRACE_BYTES = 200  # the trace is about 98 % of it: writes would have stopped
+                events = sandbox.read_trace(directory)
+            finally:
+                sandbox.MAX_TRACE_BYTES = limit
+        self.assertTrue(events.truncated)
+        self.assertEqual(events.running, ())  # no TRY009 from missing exit lines
+        found, _summary = sandbox.analyze(events, sandbox.decoys())
+        self.assertEqual([item.rule_id for item in found], ["TRY010"])  # a flooded trace is never "nothing suspicious"
+        self.assertEqual(sandbox.verdict(found), "review")
+
     def test_truncated_trace(self):
         with tempfile.TemporaryDirectory() as directory:
             write(Path(directory) / "t.1", 'execve("/usr/bin/sh", ["sh"], 0x1 /* 3 vars */) = 0\n')
@@ -292,7 +313,8 @@ class RunTests(unittest.TestCase):
             if command[1] == "info":
                 return Done(0 if docker_running else 1)
             if command[1] == "cp":
-                out = Path(command[3]) / "out"
+                self.assertEqual(command[2].split(":")[1], "/trace")
+                out = Path(command[3]) / "trace"
                 write(out / "t.1", trace)
                 write(out / "status", "0\n")
             if command[1] == "logs":
@@ -310,7 +332,7 @@ class RunTests(unittest.TestCase):
         self.assertIn("  hi", text)
         self.assertNotIn("\x1b", text)
         verbs = [call[0] for call in self.calls]
-        self.assertEqual(verbs[-3:], ["rm", "rm", "volume"])  # both containers and the volume are removed
+        self.assertEqual(verbs[-4:], ["rm", "rm", "volume", "volume"])  # both containers and both volumes are removed
         self.assertTrue(all(call[0] != "run" or "--rm" not in call for call in self.calls))
 
     def test_docker_not_running(self):

@@ -11,7 +11,7 @@ import re
 import stat
 from pathlib import Path
 
-from aeppo import persistence, rules_secrets
+from aeppo import persistence, rules_secrets, safe_io
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
@@ -30,8 +30,7 @@ class Exposure:
 
 
 def _read(path, limit=MAX_FILE_BYTES):
-    with open(str(path), "rb") as handle:
-        return handle.read(limit).decode("utf-8", "replace")
+    return safe_io.read_text(path, limit)
 
 
 def _readable_by_others(path):
@@ -140,8 +139,6 @@ def _solana(home, display):
 
 def _lines(path):
     try:
-        if path.stat().st_size > MAX_FILE_BYTES:
-            return []
         return _read(path).splitlines()
     except OSError:
         return []

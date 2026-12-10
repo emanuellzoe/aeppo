@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable, List, Optional, Set, Tuple, Union
 
-from aeppo import rules_actions, rules_agent, rules_autoexec, rules_code, rules_deps, rules_js, rules_opaque, rules_python, rules_secrets, rules_shell
+from aeppo import rules_actions, rules_agent, safe_io, rules_autoexec, rules_code, rules_deps, rules_js, rules_opaque, rules_python, rules_secrets, rules_shell
 from aeppo.findings import RULES, SEVERITY_ORDER, Finding, Rule, make_finding as _finding  # noqa: F401
 from aeppo.rules_js import _JS_EXTENSIONS
 
@@ -131,7 +131,7 @@ def ignored_paths(target):
     return {item for item in result.stdout.decode("utf-8", "surrogateescape").split("\0") if item}
 
 
-def _candidate_files(target, include_ignored=False):
+def _candidate_files(target, include_ignored=False, skipped=None):
     """Return supported files in sorted order, pruning hidden and vendor directories before descending.
 
     Folders tagged with CACHEDIR.TAG (build output such as Cargo's target/) are skipped, and so
@@ -143,6 +143,15 @@ def _candidate_files(target, include_ignored=False):
     """
     candidates = []
     ignored = set() if include_ignored else ignored_paths(target)
+    root_real = safe_io.real(target)
+    # A symbolic link to a file outside the target (~/.ssh/id_rsa) is never read; os.walk already
+    # does not descend into linked folders.
+    def outside(path):
+        if os.path.islink(path) and not safe_io.inside(path, target, root_real):
+            if skipped is not None:
+                skipped.append(path)
+            return True
+        return False
     for directory, subdirectories, files in os.walk(target):
         relative = Path(directory).relative_to(target).parts
         prefix = "/".join(relative) + "/" if relative else ""
@@ -172,7 +181,7 @@ def _candidate_files(target, include_ignored=False):
             path = Path(directory, name)
             if path.is_file() and (_supported(path) or _binary_format(path)):
                 candidates.append(path)
-    return sorted(candidates)
+    return sorted(path for path in candidates if not outside(path))
 
 
 def scan_path(path: Union[str, Path], excludes: Optional[List[str]] = None, max_file_size: int = _DEFAULT_MAX_FILE_SIZE, errors: Optional[List[str]] = None, honor_suppressions: bool = True, include_ignored: bool = False) -> List[Finding]:
@@ -196,7 +205,11 @@ def scan_path(path: Union[str, Path], excludes: Optional[List[str]] = None, max_
 
     excludes = excludes or []
     findings = []
-    for source in _candidate_files(target, include_ignored):
+    skipped = []
+    candidates = _candidate_files(target, include_ignored, skipped)
+    if errors is not None:
+        errors.extend("{}: symbolic link to a file outside the scan target, not read".format(path.relative_to(target).as_posix()) for path in skipped)
+    for source in candidates:
         relative_name = source.relative_to(target).as_posix()
         if any(fnmatch.fnmatch(relative_name, pattern) for pattern in excludes):
             continue

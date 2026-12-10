@@ -16,7 +16,7 @@ import urllib.request
 from collections import namedtuple
 from pathlib import Path
 
-from aeppo import credentials, lockfiles, mcp, osv, persistence, rules_vulns
+from aeppo import credentials, lockfiles, mcp, osv, persistence, rules_vulns, safe_io
 from aeppo.findings import SEVERITY_ORDER, make_finding
 
 Source = namedtuple("Source", "kind label root")
@@ -112,7 +112,7 @@ def _read_json(path):
     try:
         if path.stat().st_size > rules_vulns.MAX_LOCKFILE_SIZE:
             return None
-        return json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        return json.loads(safe_io.read_text(path, rules_vulns.MAX_LOCKFILE_SIZE))
     except (OSError, ValueError):
         return None
 
@@ -178,7 +178,7 @@ def _pnpm_tools(root):
             continue
         seen.add(resolved)
         try:
-            packages = lockfiles.parse("pnpm-lock.yaml", lockfile.read_text(encoding="utf-8", errors="replace"))
+            packages = lockfiles.parse("pnpm-lock.yaml", safe_io.read_text(lockfile, rules_vulns.MAX_LOCKFILE_SIZE))
         except OSError:
             continue
         manifest = _read_json(lockfile.parent / "package.json") or {}
@@ -195,8 +195,7 @@ _METADATA_FIELD = re.compile(r"^(Name|Version):\s*(.+?)\s*$", re.MULTILINE)
 
 def _dist_info(directory):
     try:
-        with open(str(directory / "METADATA"), "rb") as handle:
-            text = handle.read(_MAX_METADATA_BYTES).decode("utf-8", "replace")
+        text = safe_io.read_text(directory / "METADATA", _MAX_METADATA_BYTES)
     except OSError:
         return None
     header = text.split("\n\n", 1)[0]
@@ -295,7 +294,7 @@ def _project_tools(root):
         for path, _display, kind in rules_vulns.lockfile_paths(directory):
             try:
                 if path.stat().st_size <= rules_vulns.MAX_LOCKFILE_SIZE:
-                    packages += lockfiles.parse(kind, path.read_text(encoding="utf-8", errors="replace"))
+                    packages += lockfiles.parse(kind, safe_io.read_text(path, rules_vulns.MAX_LOCKFILE_SIZE))
             except OSError:
                 continue
         return packages

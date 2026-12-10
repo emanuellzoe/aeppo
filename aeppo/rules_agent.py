@@ -11,7 +11,7 @@ import os
 import re
 from pathlib import Path, PurePosixPath
 
-from aeppo import mcp, rules_shell
+from aeppo import mcp, rules_shell, safe_io
 
 # File names agents load from anywhere in the project, and from their own folders.
 _INSTRUCTION_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENT.md", "GEMINI.md", "SKILL.md", ".cursorrules", ".windsurfrules", ".clinerules",
@@ -168,10 +168,8 @@ def _import_findings(lines, path, depth, seen):
                     found.append((number, "AGT002", None, "Agent instruction file imports {} into the agent's context with @, so its contents become part of what the agent reads and can repeat.".format(target)))
                 continue
             resolved = Path(os.path.normpath(str(path.parent / target)))
-            try:
-                inside = os.path.commonpath([str(resolved), str(root)]) == str(root)
-            except ValueError:
-                inside = False
+            # Follow symbolic links before deciding: a link in the repository can point anywhere.
+            inside = safe_io.inside(resolved, root)
             if _SECRET_FILE.search(target) and inside:
                 found.append((number, "AGT002", None, "Agent instruction file imports {} into the agent's context with @.".format(target)))
                 continue
@@ -179,7 +177,7 @@ def _import_findings(lines, path, depth, seen):
                 continue
             seen.add(resolved)
             try:
-                imported = resolved.read_text(encoding="utf-8", errors="replace").splitlines() if resolved.stat().st_size <= 1024 * 1024 else []
+                imported = safe_io.read_text(resolved, 1024 * 1024).splitlines()
             except OSError:
                 continue
             for _line, rule_id, severity, message in _instruction_findings(imported, resolved, depth + 1, seen):
