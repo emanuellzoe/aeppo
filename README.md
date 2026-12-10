@@ -125,7 +125,7 @@ Scan staged files before every commit with [pre-commit](https://pre-commit.com/)
 ```yaml
 repos:
   - repo: https://github.com/emanuellzoe/aeppo
-    rev: d69aefd47a0c973a05f5e0c90262900b20ec1381  # v0.26.0
+    rev: 9b95081a4869a8e8bd7f72cfc4fd49589cecd675  # v0.26.1
     hooks:
       - id: aeppo
 ```
@@ -329,7 +329,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: emanuellzoe/aeppo@d69aefd47a0c973a05f5e0c90262900b20ec1381 # v0.26.0
+      - uses: emanuellzoe/aeppo@9b95081a4869a8e8bd7f72cfc4fd49589cecd675 # v0.26.1
         with:
           path: .
           format: json
@@ -368,7 +368,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: emanuellzoe/aeppo@d69aefd47a0c973a05f5e0c90262900b20ec1381 # v0.26.0
+      - uses: emanuellzoe/aeppo@9b95081a4869a8e8bd7f72cfc4fd49589cecd675 # v0.26.1
         with:
           format: sarif
           output-file: aeppo.sarif
