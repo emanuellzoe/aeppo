@@ -208,6 +208,7 @@ def scan(path, lines):
     modules = {name: name for name in _TRACKED_MODULES}
     names = {}
     calls = []
+    imported, assigned = set(), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             calls.append(node)
@@ -215,9 +216,19 @@ def scan(path, lines):
             for alias in node.names:
                 if alias.name in _TRACKED_MODULES and alias.asname:
                     modules[alias.asname] = alias.name
+                imported.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            assigned.add(node.id)
+        elif isinstance(node, ast.arg):
+            assigned.add(node.arg)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in _TRACKED_MODULES:
             for alias in node.names:
                 names[alias.asname or alias.name] = (node.module, alias.name)
+    # ``yaml = YAML(typ="safe")`` (ruamel) is a local object, not the PyYAML module, when the file
+    # never imports a module by that name.
+    for name in (assigned & set(modules)) - imported:
+        if modules[name] == name:
+            del modules[name]
     hits = set()
     for call in calls:
         rule_id = _python_rule(call, modules, names)

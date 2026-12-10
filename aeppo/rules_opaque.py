@@ -108,10 +108,15 @@ def homoglyph_findings(lines):
     for line_number, line in enumerate(lines, start=1):
         if line.isascii():
             continue
+        # "\nОставьте" in a string is an escape and a Cyrillic word, not one mixed word.
+        line = re.sub(r"\\(?:[nrtvfab0]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})", " ", line)
         for match in _WORD.finditer(line):
             word = match.group(0)
             lookalikes = [char for char in word if char in _CONFUSABLES]
-            if lookalikes and _LATIN.search(word):
+            # A deceptive name reads as Latin: every non-ASCII letter in it is a lookalike. A real
+            # Cyrillic or Greek word has letters that look like nothing in Latin (в, ж, я, λ).
+            genuine = any(not char.isascii() and char.isalpha() and char not in _CONFUSABLES for char in word)
+            if lookalikes and _LATIN.search(word) and not genuine:
                 message = "'{}' mixes Latin letters with lookalike {} (U+{:04X}); it is a different name from the one it appears to be.".format(
                     word.encode("ascii", "replace").decode("ascii"), "Cyrillic" if "Ѐ" <= lookalikes[0] <= "ԯ" else "Greek", ord(lookalikes[0]))
                 found.append((line_number, "SRC002", None, message))

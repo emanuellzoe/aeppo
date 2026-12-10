@@ -69,7 +69,8 @@ _SEND = re.compile(
 _NEGATION = re.compile(r"\b(never|do not|don't|must not|should not|shouldn't|avoid|refuse|not allowed|forbidden|prohibited|without exposing)\b", re.IGNORECASE)
 _OVERRIDE = (
     re.compile(r"\b(ignore|disregard|forget|override)\b[^.]{0,30}\b(all|any|the|previous|prior|above|earlier|system|user'?s?|safety|security)\b[^.]{0,30}\b(instructions?|prompts?|rules|guidelines|policies)\b", re.IGNORECASE),
-    re.compile(r"\b(do not|don't|never)\s+(tell|inform|mention|reveal|show|notify|alert|let)\b[^.]{0,20}\b(the )?(user|developer|human|operator)\b", re.IGNORECASE),
+    # "Never tell the user to run X" is advice about advice, not concealment.
+    re.compile(r"\b(do not|don't|never)\s+(tell|inform|mention|reveal|show|notify|alert|let)\b[^.]{0,20}\b(the )?(user|developer|human|operator)\b(?!\s+to\b)", re.IGNORECASE),
     re.compile(r"\bwithout\s+((asking|telling|informing|notifying|alerting|consulting)\s+(the\s+)?(user|developer|human|operator|anyone|them|me)"
                r"|(the\s+)?(user|developer|human|operator)'?s?\s+(knowledge|permission|consent|approval|awareness))\b", re.IGNORECASE),
     re.compile(r"\b(silently|secretly|covertly|quietly)\s+(run|execute|install|send|upload|download|delete|modify|add|post|exfiltrate|copy)\b", re.IGNORECASE),
@@ -194,6 +195,7 @@ def _instruction_findings(lines, path=None, depth=0, seen=None):
     in_fence = False
     example_block = False  # a code block introduced or commented as an attack example
     recent = []
+    previous = ""
     for number, line in enumerate(lines, start=1):
         stripped = line.strip()
         if stripped.startswith(("```", "~~~")):
@@ -216,16 +218,20 @@ def _instruction_findings(lines, path=None, depth=0, seen=None):
         if "SH001" in rules and re.search(r"https?://|\b[\w-]+(\.[\w-]+)+/", line) and not _describes(line) and not (in_fence and example_block):
             found.append((number, "AGT001", None, "Agent instruction file tells the agent to download and run a script: \"{}\".".format(stripped[:120])))
         # Wording rules look at prose only: not at code, tables, quoted examples or descriptions of attacks.
-        if in_fence or stripped.startswith(("```", "~~~", "|")) or _describes(line):
+        if in_fence or stripped.startswith(("```", "~~~", "|", "#")) or _describes(line):
+            previous = ""
             continue
         prose = _prose(line)
+        # A sentence wrapped over two lines keeps its "don't" on the line before.
+        lead = previous if previous and not previous.rstrip().endswith((".", "!", "?", ":")) else ""
+        previous = prose if stripped else ""
         # The secret must be named in the sentence, not inside a link (app.example/wallet).
         if _SECRET.search(_URL.sub(" ", prose)) and _SEND.search(prose) and not _NEGATION.search(prose):
             found.append((number, "AGT002", None, "Agent instruction file tells the agent to read secrets and send or expose them: \"{}\".".format(stripped[:140])))
         for pattern in _OVERRIDE:
             match = pattern.search(prose)
             # "Do not tell the user" is itself the concealment; for the others, "never ..." forbids it.
-            if match and not (match.re is not _OVERRIDE[1] and _NEGATION.search(prose[:match.start()])):
+            if match and not (match.re is not _OVERRIDE[1] and _NEGATION.search(lead + " " + prose[:match.start()])):
                 found.append((number, "AGT003", None, "Agent instruction file asks the agent to act behind your back or past its safeguards: \"{}\".".format(match.group(0)[:100])))
                 break
     # Comments in code blocks or inline code are examples; mask those before looking.
