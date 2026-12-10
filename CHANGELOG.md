@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo scan` and `aeppo check` of a local folder skip build output: folders tagged with a standard `CACHEDIR.TAG` (Cargo's `target/`), and, in a git repository, untracked files that git ignores. Committed files are always scanned. git is run with `core.fsmonitor` and hooks turned off from the command line, so repository settings cannot make it run a program. `--include-ignored` scans everything. A Rust project with a built `target/` went from 232 findings about its own build artifacts to none.
+
 ## 0.24.1 (2026-12-09)
 
 - Fixed false alarms in the AI agent checks: `AGT005` no longer reports marker comments such as `<!-- BEGIN:nextjs-agent-rules -->`, which Next.js 16 writes into `AGENTS.md` (a hidden instruction must be a sentence of at least four words), and `AGT002` no longer counts a secret word that is only part of a link (`https://app.example/wallet`).
