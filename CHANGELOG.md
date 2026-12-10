@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.25.1 (2026-12-10)
 
 - Fewer false alarms, found by checking 13 real repositories: `PY005` (and the other Python module rules) no longer treat a local object as the module it is named after (`yaml = YAML(typ="safe")` from ruamel, then `yaml.load`); `SRC002` ignores escape sequences next to a word (`"\nОставьте"`) and words that contain letters with no Latin lookalike (a real Russian or Greek word), while names that read as Latin are still reported; `AGT003` follows a "don't" on the line before a wrapped sentence, does not report "never tell the user to ...", and skips Markdown headings.
 
