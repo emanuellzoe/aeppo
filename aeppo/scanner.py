@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Iterable, List, Optional, Set, Tuple, Union
 
@@ -96,16 +97,58 @@ def _finalize(findings, lines, honor_suppressions=True):
     return kept
 
 
-def _candidate_files(target):
+# Cache Directory Tagging (https://bford.info/cachedir/): Cargo's target/, and other tools' caches.
+_CACHEDIR_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
+
+
+def _is_cache_directory(directory):
+    try:
+        with open(os.path.join(directory, "CACHEDIR.TAG"), "rb") as handle:
+            return handle.read(len(_CACHEDIR_SIGNATURE)) == _CACHEDIR_SIGNATURE
+    except OSError:
+        return False
+
+
+def ignored_paths(target):
+    """Untracked files and folders that git ignores in ``target`` (a git work tree), as relative
+    POSIX paths (folders end with ``/``). Empty when ``target`` is not a repository or git fails.
+
+    Only untracked paths are returned: a committed file is scanned even when a .gitignore pattern
+    matches it. git runs with every way to start a program from repository config turned off
+    (command-line settings override .git/config), so scanning never runs repository code.
+    """
+    if not os.path.exists(os.path.join(str(target), ".git")):
+        return set()
+    command = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false",
+               "-C", str(target), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]
+    environment = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    try:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, check=False, env=environment)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if result.returncode != 0:
+        return set()
+    return {item for item in result.stdout.decode("utf-8", "surrogateescape").split("\0") if item}
+
+
+def _candidate_files(target, include_ignored=False):
     """Return supported files in sorted order, pruning hidden and vendor directories before descending.
+
+    Folders tagged with CACHEDIR.TAG (build output such as Cargo's target/) are skipped, and so
+    are untracked files git ignores, unless ``include_ignored`` is true.
 
     Hidden directories entered: ``.github`` (only ``workflows/*.yml|yaml``), ``.vscode`` (only
     ``tasks.json`` and ``settings.json``), ``.devcontainer`` (only ``devcontainer.json`` files),
     ``.cargo`` (only ``config.toml``) and ``.mvn`` (only ``wrapper/maven-wrapper.properties``).
     """
     candidates = []
+    ignored = set() if include_ignored else ignored_paths(target)
     for directory, subdirectories, files in os.walk(target):
         relative = Path(directory).relative_to(target).parts
+        prefix = "/".join(relative) + "/" if relative else ""
+        if not include_ignored:
+            subdirectories[:] = [name for name in subdirectories if prefix + name + "/" not in ignored and not _is_cache_directory(os.path.join(directory, name))]
+            files = [name for name in files if prefix + name not in ignored]
         hidden_root = next((part for part in relative if part in _ENTERED_HIDDEN_DIRECTORIES), None)
         if hidden_root == ".github":
             # Workflows, and the instruction files Copilot reads.
@@ -132,7 +175,7 @@ def _candidate_files(target):
     return sorted(candidates)
 
 
-def scan_path(path: Union[str, Path], excludes: Optional[List[str]] = None, max_file_size: int = _DEFAULT_MAX_FILE_SIZE, errors: Optional[List[str]] = None, honor_suppressions: bool = True) -> List[Finding]:
+def scan_path(path: Union[str, Path], excludes: Optional[List[str]] = None, max_file_size: int = _DEFAULT_MAX_FILE_SIZE, errors: Optional[List[str]] = None, honor_suppressions: bool = True, include_ignored: bool = False) -> List[Finding]:
     """Scan supported source files and dependency manifests without executing them.
 
     When ``errors`` is a list, files that cannot be read are skipped and described there;
@@ -153,7 +196,7 @@ def scan_path(path: Union[str, Path], excludes: Optional[List[str]] = None, max_
 
     excludes = excludes or []
     findings = []
-    for source in _candidate_files(target):
+    for source in _candidate_files(target, include_ignored):
         relative_name = source.relative_to(target).as_posix()
         if any(fnmatch.fnmatch(relative_name, pattern) for pattern in excludes):
             continue

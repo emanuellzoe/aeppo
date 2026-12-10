@@ -56,7 +56,7 @@ def _scan_targets(args, settings, errors):
                 continue
             if not _supported(target) and (args.skip_unsupported or (settings["osv"] and lockfiles.kind(target))):
                 continue
-        findings = scan_path(target, excludes=settings["exclude"], max_file_size=settings["max_file_size"], errors=errors)
+        findings = scan_path(target, excludes=settings["exclude"], max_file_size=settings["max_file_size"], errors=errors, include_ignored=args.include_ignored)
         results.extend((finding, target) for finding in findings)
     return results
 
@@ -84,6 +84,7 @@ def main(argv=None):
     scan_parser.add_argument("--format", choices=["text", "json", "sarif"], default="text")
     scan_parser.add_argument("--exclude", action="append", default=[], help="exclude a relative path glob; may be repeated")
     scan_parser.add_argument("--max-file-size", type=int, default=None, metavar="BYTES", help="skip files larger than this (default: 1048576)")
+    scan_parser.add_argument("--include-ignored", action="store_true", help="also scan untracked files git ignores and folders tagged with CACHEDIR.TAG (build output such as target/)")
     scan_parser.add_argument("--min-severity", choices=list(SEVERITY_ORDER), default=None, help="report only findings at or above this severity (default: low)")
     scan_parser.add_argument("--disable", action="append", default=[], metavar="RULE", help="turn off a rule ID; may be repeated")
     scan_parser.add_argument("--baseline", type=Path, metavar="FILE", help="ignore findings recorded in a JSON file written by --format json")
