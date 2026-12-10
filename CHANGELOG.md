@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.25.0 (2026-12-10)
 
 - `aeppo scan` and `aeppo check` of a local folder skip build output: folders tagged with a standard `CACHEDIR.TAG` (Cargo's `target/`), and, in a git repository, untracked files that git ignores. Committed files are always scanned. git is run with `core.fsmonitor` and hooks turned off from the command line, so repository settings cannot make it run a program. `--include-ignored` scans everything. A Rust project with a built `target/` went from 232 findings about its own build artifacts to none.
 
