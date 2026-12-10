@@ -14,9 +14,10 @@ You can expect an acknowledgement within a week. Fixes are released as a new ver
 
 ## What counts as a vulnerability
 
-aeppo reads files as text and never executes, imports or installs the code it scans. Issues in scope include:
+`aeppo scan`, `aeppo check` and `aeppo inventory` read files as text and never execute, import or install the code they look at. `aeppo try` runs a project on purpose, inside a Docker container. Issues in scope include:
 
-- aeppo executing, importing or evaluating anything from a scanned repository;
+- aeppo executing, importing or evaluating anything from a scanned repository outside `aeppo try`, including through the `git ls-files` call that finds ignored files (it runs with `core.fsmonitor` and hooks turned off);
+- `aeppo try` letting the project read or write host files, reach the network in its run step, read or change its own trace, or leave containers or volumes behind;
 - a crafted file that makes aeppo write outside its output, read files outside the scan target, or hang (for example catastrophic regex backtracking);
 - the GitHub Action exposing secrets, or running with more permissions than documented;
 - `aeppo check` running hooks, filters or other code from the cloned repository, following its symbolic links, fetching submodules or LFS objects, offering stored credentials, or leaving the clone behind;

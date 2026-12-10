@@ -1,10 +1,12 @@
 # aeppo
 
-`aeppo` is a local static scanner that flags selected risky code patterns and potentially exposed credentials in Python, JavaScript, TypeScript, Go, Rust, Java, Kotlin, PHP and Ruby source files, shell scripts, CI workflows and build files. With `--osv` it also looks up the exact dependency versions in lockfiles in [OSV.dev](https://osv.dev/) to report known vulnerabilities and malicious packages. It does not execute scanned code.
+`aeppo` is a local security post for a developer's laptop. It checks a repository before you install, build or open it, with your editor or with an AI agent (`aeppo check`); it scans code, scripts, CI workflows, build files and AI agent files for risky patterns and exposed credentials (`aeppo scan`); it looks dependency versions up in [OSV.dev](https://osv.dev/) for known vulnerabilities and malicious packages (`--osv`); it lists what is already installed and what starts by itself on your machine (`aeppo inventory`, `aeppo watch`); and it can run a project's install in a throwaway Docker container with decoy credentials to see what it does (`aeppo try`). Everything runs locally; only package names and versions are sent to OSV.dev.
 
 ## Project status
 
-Early prototype. It scans selected Python, JavaScript, TypeScript, configuration, and dependency-manifest files. Python rules match real calls using the standard-library `ast` module; Go, Rust, Java/Kotlin, PHP and Ruby rules run on a small lexer that separates code from comments and strings; JavaScript, TypeScript, secret, and dependency rules are pattern-based. Findings do not prove that code is malicious or that a credential is valid; false positives and false negatives are possible.
+**Beta.** The commands and output formats are stable enough to use, in CI too, but aeppo is below 1.0: a minor release can add rules that report new findings on code that was clean before. Pin the version you use (`pipx install aeppo==X.Y.Z`, a full commit SHA for the GitHub Action and pre-commit) and read [CHANGELOG.md](CHANGELOG.md) when you upgrade. False alarms are fixed with a regression test each; please [report them](https://github.com/emanuellzoe/aeppo/issues/new/choose) with an inert sample.
+
+`scan`, `check` and `inventory` read files as text and never run the code they look at; only `aeppo try` runs a project, inside a container. It covers selected Python, JavaScript, TypeScript, configuration, and dependency-manifest files. Python rules match real calls using the standard-library `ast` module; Go, Rust, Java/Kotlin, PHP and Ruby rules run on a small lexer that separates code from comments and strings; JavaScript, TypeScript, secret, and dependency rules are pattern-based. Findings do not prove that code is malicious or that a credential is valid; false positives and false negatives are possible.
 
 ## Requirements
 
