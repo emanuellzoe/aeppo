@@ -45,7 +45,11 @@ HOME = "/home/" + USER
 TRACE = "process,chdir,openat,open,%stat,access,faccessat,faccessat2,connect,sendto,sendmmsg,sendmsg,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat"
 _LIMITS = ["--pids-limit", "512", "--memory", "2g", "--cpus", "2", "--security-opt", "no-new-privileges"]
 _TMPFS = ["--tmpfs", "/tmp:rw,exec,nosuid,size=512m,mode=1777"]
-MAX_TRACE_BYTES = 200 * 1024 * 1024
+# The trace is written to a size-limited tmpfs, so a project that floods system calls cannot fill
+# the disk; it is copied to a root-only volume at the end, and from there to the host.
+TRACE_LIMIT_MB = 300
+MAX_TRACE_BYTES = TRACE_LIMIT_MB * 1024 * 1024
+_OUT_TMPFS = ["--tmpfs", "/out:rw,noexec,nosuid,size={}m,mode=0700".format(TRACE_LIMIT_MB)]
 
 Plan = namedtuple("Plan", "kind fetch run")
 Event = namedtuple("Event", "pid exe argv call text cwd")
@@ -350,7 +354,7 @@ def _fetch_args(name, volume, project, fetch):
              "-e", "HOME=" + HOME, "-w", "/work", IMAGE, "sh", "-c", script])
 
 
-def _run_args(name, volume, run, planted, timeout):
+def _run_args(name, volume, run, planted, timeout, trace_volume="aeppo-try-trace"):
     environment = ["-e", "HOME=" + HOME, "-e", "PATH=/usr/local/bin:/usr/bin:/bin", "-e", "USER=" + USER, "-e", "LOGNAME=" + USER, "-e", "SHELL=/bin/bash",
                    # npm itself must not reach for the registry, so any network attempt comes from the project.
                    "-e", "npm_config_offline=true", "-e", "npm_config_update_notifier=false", "-e", "npm_config_audit=false",
@@ -363,19 +367,23 @@ def _run_args(name, volume, run, planted, timeout):
         "printf 'nameserver 127.0.0.1\\noptions timeout:1 attempts:1\\n' > /etc/resolv.conf",
         # Fewer signs of a container for code that looks for them.
         "rm -f /.dockerenv",
-        "mkdir -m 700 /out",
+        "chmod 700 /trace",
         "setpriv --reuid={uid} --regid={uid} --init-groups sh -c {setup}".format(uid=UID, setup=_quote(setup)),
         "setpriv --reuid={uid} --regid={uid} --init-groups sh -c 'cd /work && if [ -f .npmrc.aeppo-off ]; then mv .npmrc.aeppo-off .npmrc; fi'".format(uid=UID),
         "cd /work",
         "timeout -k 10 {t} strace -ff -q -ttt -s 512 -o /out/t -e trace={trace} -u {user} sh -c {run}".format(t=int(timeout), trace=TRACE, user=USER, run=_quote(run)),
-        "echo $? > /out/status",
-        "for f in {files}; do mkdir -p \"/out/home/$(dirname \"$f\")\"; "
-        "setpriv --reuid={uid} --regid={uid} --init-groups sh -c '[ -f \"$1\" ] && [ ! -L \"$1\" ] && head -c 65536 \"$1\"' sh \"{home}/$f\" > \"/out/home/$f\" || rm -f \"/out/home/$f\"; done".format(
+        # Written straight to the volume: the trace tmpfs may be full by now.
+        "echo $? > /trace/status",
+        "for f in {files}; do mkdir -p \"/trace/home/$(dirname \"$f\")\"; "
+        "setpriv --reuid={uid} --regid={uid} --init-groups sh -c '[ -f \"$1\" ] && [ ! -L \"$1\" ] && head -c 65536 \"$1\"' sh \"{home}/$f\" > \"/trace/home/$f\" || rm -f \"/trace/home/$f\"; done".format(
             files=" ".join(STARTUP_FILES), uid=UID, home=HOME),
-        "cp -r /etc/skel /out/skel 2>/dev/null || true",
+        "cp -r /etc/skel /trace/skel 2>/dev/null || true",
+        # tmpfs is gone once the container stops: keep the trace in the volume only root can open.
+        "cp -a /out/. /trace/",
     ])
     return (["run", "--name", name, "--hostname", "dev-laptop", "--network", "none", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE", "--cap-add", "SETUID", "--cap-add", "SETGID"] +
-            _LIMITS + _TMPFS + ["--mount", "type=volume,src={},dst=/work".format(volume)] + environment + ["-w", "/work", IMAGE, "sh", "-c", script])
+            _LIMITS + _TMPFS + _OUT_TMPFS + ["--mount", "type=volume,src={},dst=/work".format(volume), "--mount", "type=volume,src={},dst=/trace".format(trace_volume)]
+            + environment + ["-w", "/work", IMAGE, "sh", "-c", script])
 
 
 # --- Reading the trace ------------------------------------------------------------------------
@@ -453,6 +461,9 @@ def read_trace(directory):
         if total > MAX_TRACE_BYTES:
             events.truncated = True
             break
+        # Writes stop when the trace tmpfs is full.
+        if total >= MAX_TRACE_BYTES * 0.98:
+            events.truncated = True
         order.append(pid)
         with open(str(path), encoding="utf-8", errors="surrogateescape") as handle:
             for line in handle:
@@ -478,8 +489,8 @@ def read_trace(directory):
                 events.append(Event(pid, exe, argv, call, line.rstrip("\n"), cwd))
         programs[pid] = (exe, argv)
     # Processes that outlived the first one (the install itself) were left running: they ended
-    # later, or not at all before the time limit.
-    if order and order[0] in exited:
+    # later, or not at all before the time limit. A cut-off trace lost its exit lines, so it says nothing.
+    if order and order[0] in exited and not events.truncated:
         finished = exited[order[0]]
         seen = set()
         running = []
@@ -650,6 +661,8 @@ def analyze(events, planted, diff_lines=(), files=None):
             add("TRY008", "`{}` looked for {} credential file(s) ({}): {}.".format(program, len(paths), ", ".join(categories), listed))
         else:
             add("TRY006", "`{}` looked for {}: {}.".format(program, ", ".join(categories), listed))
+    if getattr(events, "truncated", False):
+        add("TRY010", "The install made more than {} MB of system calls; anything it did after that was not recorded.".format(MAX_TRACE_BYTES // (1024 * 1024)))
     for program, argv in getattr(events, "running", ()):
         add("TRY009", "`{}` was still running after the install finished.".format(_describe(Event("", program, argv, "", "", ""))))
 
@@ -736,6 +749,7 @@ def run(target, command=None, timeout=300, output_format="text", keep=False, reb
         return 2
     tag = secrets.token_hex(4)
     fetch_name, run_name, volume = "aeppo-try-fetch-" + tag, "aeppo-try-run-" + tag, "aeppo-try-" + tag
+    trace_volume = "aeppo-try-trace-" + tag
     planted = decoys()
     workdir = Path(tempfile.mkdtemp(prefix="aeppo-try-"))
     created = []
@@ -751,6 +765,8 @@ def run(target, command=None, timeout=300, output_format="text", keep=False, reb
         ensure_image(runner, rebuild_image, quiet)
         _docker(["volume", "create", volume], runner)
         created.append(("volume", volume))
+        _docker(["volume", "create", trace_volume], runner)
+        created.append(("volume", trace_volume))
         note("aeppo: 1/2 fetching dependencies with install scripts off ({})".format(chosen.kind))
         created.append(("container", fetch_name))
         fetched = _docker(_fetch_args(fetch_name, volume, project, chosen.fetch), runner, check=False, timeout=1800)
@@ -759,14 +775,14 @@ def run(target, command=None, timeout=300, output_format="text", keep=False, reb
             note("aeppo: warning: fetching failed; running anyway with what was fetched:\n" + _logs(runner, fetch_name, 15))
         note("aeppo: 2/2 running the install with the network off, under strace, with decoy credentials")
         created.append(("container", run_name))
-        _docker(_run_args(run_name, volume, chosen.run, planted, timeout), runner, check=False, timeout=timeout + 120)
+        _docker(_run_args(run_name, volume, chosen.run, planted, timeout, trace_volume), runner, check=False, timeout=timeout + 120)
         output = _logs(runner, run_name)
-        _docker(["cp", run_name + ":/out", str(workdir)], runner)
+        _docker(["cp", run_name + ":/trace", str(workdir)], runner)
         diff = _docker(["diff", run_name], runner, check=False)
         diff_lines = (diff.stdout or b"").decode("utf-8", "replace").splitlines()
-        events = read_trace(workdir / "out")
-        found, summary = analyze(events, planted, diff_lines, _startup_files(workdir / "out"))
-        status = (workdir / "out" / "status").read_text().strip() if (workdir / "out" / "status").is_file() else "?"
+        events = read_trace(workdir / "trace")
+        found, summary = analyze(events, planted, diff_lines, _startup_files(workdir / "trace"))
+        status = ((workdir / "trace" / "status").read_text().strip() if (workdir / "trace" / "status").is_file() else "") or "?"
     except TryError as error:
         print("aeppo: error: {}".format(error), file=sys.stderr)
         return 2
@@ -800,6 +816,6 @@ def run(target, command=None, timeout=300, output_format="text", keep=False, reb
         lines += ["", "Last lines of its output:"] + ["  " + line[:200] for line in tail]
     lines += ["", "Nothing ran on this machine: the project ran in a container with no access to your files, the network off, and decoy credentials."]
     if keep:
-        lines.append("Kept for inspection: container {}, volume {} (remove with docker rm {} {} && docker volume rm {}).".format(run_name, volume, fetch_name, run_name, volume))
+        lines.append("Kept for inspection: container {}, volumes {} and {} (remove with docker rm {} {} && docker volume rm {} {}).".format(run_name, volume, trace_volume, fetch_name, run_name, volume, trace_volume))
     print("\n".join(lines))
     return _EXIT[level]

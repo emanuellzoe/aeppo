@@ -5,7 +5,7 @@ import os
 from collections import namedtuple
 from pathlib import Path
 
-from aeppo import lockfiles, osv
+from aeppo import lockfiles, safe_io, osv
 from aeppo.findings import make_finding
 
 
@@ -27,12 +27,14 @@ def lockfile_paths(target, excludes=()):
         kind = lockfiles.kind(target)
         return [(target, str(target), kind)] if kind else []
     found = []
+    root_real = safe_io.real(target)
     for directory, subdirectories, files in os.walk(target):
         subdirectories[:] = sorted(name for name in subdirectories if not name.startswith(".") and name not in _SKIPPED_DIRECTORIES)
         for name in sorted(files):
             path = Path(directory, name)
             kind = lockfiles.kind(path)
-            if not kind:
+            # Regular files inside the target only: not a FIFO, not a link to a file elsewhere.
+            if not kind or not path.is_file() or not safe_io.inside(path, target, root_real):
                 continue
             relative = path.relative_to(target).as_posix()
             if any(fnmatch.fnmatch(relative, pattern) for pattern in excludes):

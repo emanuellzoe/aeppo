@@ -120,6 +120,7 @@ RULES = {
     "TRY007": Rule("The install made a file in a temporary folder executable.", "medium", "medium", "auto-exec", "Dropping and running a program from /tmp is typical of a downloader; find what wrote it."),
     "TRY008": Rule("The install went looking for credential files of several kinds.", "high", "high", "malware", "Probing SSH keys, browser profiles, wallets or cloud credentials it has no use for is what infostealers do. Do not install the project and report it."),
     "TRY009": Rule("The install left a process running after it finished.", "medium", "medium", "persistence", "An install that leaves something running in the background is starting a backdoor or a miner more often than not; read what that process is."),
+    "TRY010": Rule("The install did more than aeppo try could record, so what it did after that is unknown.", "medium", "high", "evasion", "Flooding the tracer until it stops recording can hide what comes next; read the install scripts, or run them again with a narrower --cmd."),
     "SRC001": Rule("Bidirectional Unicode control character can make code render differently from how it runs (Trojan Source).", "high", "medium", "obfuscation", "Remove the control character, or confirm it only appears inside an intended string literal."),
 }
 

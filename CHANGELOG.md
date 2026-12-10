@@ -2,6 +2,14 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+Security fixes, found by testing aeppo against itself:
+
+- `aeppo scan` and `aeppo check` of a local folder no longer read a file through a symbolic link that points outside the folder (for example to `~/.aws/credentials` in a downloaded archive); such links are listed as warnings. The same holds for lockfiles and for files a `CLAUDE.md` imports with `@path`. (`aeppo check` of a URL was not affected: its clone does not create symbolic links.)
+- `aeppo inventory` and `aeppo watch` no longer hang when a FIFO or another special file sits where a configuration or credential file is expected: files are opened without blocking and read only when they are regular files. Malware could otherwise have silenced the daily `watch` with one FIFO.
+- `aeppo try` keeps its trace on a 300 MB tmpfs and copies it to a volume only root can open, so a project that floods system calls cannot fill the disk. A run whose trace filled up is reported with the new rule `TRY010` (REVIEW) instead of "nothing suspicious", since flooding the tracer can hide what comes next; processes are not reported as left running (`TRY009`) from a cut-off trace.
+
 ## 0.26.0 (2026-12-10)
 
 - Added `aeppo dashboard REPORT.json --output dashboard.html`: an offline, read-only HTML viewer for saved `scan`, `check` and `inventory` JSON reports, and `aeppo dashboard --watch` for aeppo watch's latest check, history and startup items. It shows severity totals, search, severity/rule filters and finding details; a `check` report adds its verdict and a section filter and keeps `aeppo check`'s order (what runs on its own first, tests last); an `inventory` report adds its verdict and the sources that were checked. No server, external assets, or project code execution; report strings are treated as untrusted text, tables are HTML-escaped, and the page uses a restrictive Content Security Policy.

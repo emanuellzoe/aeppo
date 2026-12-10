@@ -11,7 +11,7 @@ import re
 from collections import namedtuple
 from pathlib import Path
 
-from aeppo import lockfiles
+from aeppo import lockfiles, safe_io
 
 MAX_CONFIG_BYTES = 32 * 1024 * 1024
 
@@ -140,9 +140,7 @@ def _codex_servers(text):
 
 def read_servers(path, display=str):
     """[Server] configured in one file. Raises OSError when it cannot be read."""
-    if path.stat().st_size > MAX_CONFIG_BYTES:
-        return []
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = safe_io.read_text(path, MAX_CONFIG_BYTES)
     if path.suffix == ".toml":
         return [Server(name, config) for name, config in sorted(_codex_servers(text).items())]
     try:

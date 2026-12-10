@@ -8,6 +8,8 @@ import plistlib
 import re
 from pathlib import Path
 
+from aeppo import safe_io
+
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 SHELL_FILES = (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish/config.fish")
@@ -35,9 +37,11 @@ _PATH_TEMP = re.compile(r"^\s*(?:export\s+)?PATH=[\"']?(/tmp|/private/tmp|/var/t
 
 
 def _read(path):
-    if path.stat().st_size > MAX_FILE_BYTES:
+    """Text of a regular file (at most 2 MiB); empty for anything else, such as a FIFO."""
+    try:
+        return safe_io.read_text(path, MAX_FILE_BYTES)
+    except OSError:
         return ""
-    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def risky_location(path, home):
@@ -84,8 +88,7 @@ def launch_items(directory, home, display=str):
         try:
             if path.stat().st_size > MAX_FILE_BYTES:
                 continue
-            with open(str(path), "rb") as handle:
-                data = plistlib.load(handle)
+            data = plistlib.loads(safe_io.read_bytes(path, MAX_FILE_BYTES))
         except (OSError, ValueError, plistlib.InvalidFileException):
             items.append((path.stem, path, "unreadable plist", []))
             continue
