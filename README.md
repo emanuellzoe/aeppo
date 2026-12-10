@@ -39,6 +39,27 @@ Or run directly from a checkout without installing:
 python3 -m aeppo scan PATH
 ```
 
+## Local dashboard
+
+Turn a saved report into an interactive, self-contained HTML dashboard:
+
+```bash
+aeppo scan ./project --format json --output report.json   # scan returns 1 when it finds issues; the report is still written
+aeppo dashboard report.json --output dashboard.html
+
+aeppo check owner/repo --format json --output check.json
+aeppo dashboard check.json --output check.html             # verdict, and findings grouped by when they would run
+
+aeppo inventory --format json --output inventory.json
+aeppo dashboard inventory.json --output inventory.html     # verdict, findings, and what was checked
+
+aeppo dashboard --watch --output watch.html                # aeppo watch's latest check, its history and the startup items it watches
+```
+
+Open the page in your browser. It shows severity totals, searchable findings, severity and rule filters, and a detail pane with the reported file or location, line, category, confidence and recommendation. A `check` report adds its verdict and a section filter, and lists findings in `aeppo check`'s order: what runs on its own (opening the folder, opening it with an AI agent, installing, building) before running its code, tests, dependencies, CI and committed credentials. An `inventory` report adds its verdict and a table of the sources that were checked. `--watch` reads `last.json` and `history.jsonl` from aeppo watch's state folder (or `AEPPO_STATE_DIR`) and adds the history of checks, newest first, and the startup items being watched. Paths under your home folder are shown as `~`. With no `--output`, it writes `aeppo-dashboard.html` in the current directory. Dashboard generation returns 0 on success (even when the report contains findings), or 2 for invalid input or an output error.
+
+This is a **read-only report viewer**, not a scanner or a background service. It does not open the files named in findings, run project code, start a server, or load remote scripts, fonts or styles. Filtering runs locally in the browser. An empty report means no findings were recorded, not that a project is safe. Keep the JSON and HTML private if the report contains sensitive information; the dashboard does not redact report text.
+
 ## Usage
 
 ```bash

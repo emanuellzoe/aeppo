@@ -124,7 +124,14 @@ def main(argv=None):
     watch_install.add_argument("--minute", type=int, default=0, help="minute of the daily check (default 0)")
     watch_commands.add_parser("uninstall", help="remove the daily schedule (history is kept)")
     watch_commands.add_parser("status", help="show the schedule and the last checks")
+    dashboard_parser = subparsers.add_parser("dashboard", help="build an offline dashboard from a saved scan, check or inventory JSON report, or from aeppo watch")
+    dashboard_parser.add_argument("report", type=Path, nargs="?", metavar="REPORT.json", help="a report written with --format json (scan, check or inventory), or a watch last.json")
+    dashboard_parser.add_argument("--watch", action="store_true", help="use aeppo watch's latest check and history instead of a report file")
+    dashboard_parser.add_argument("--output", type=Path, default=Path("aeppo-dashboard.html"), metavar="FILE")
     args = parser.parse_args(argv)
+    if args.command == "dashboard":
+        from aeppo import dashboard
+        return dashboard.run(args.report, args.output, watch_state=args.watch)
     if args.command == "try":
         from aeppo import sandbox
         if not 10 <= args.timeout <= 3600:
