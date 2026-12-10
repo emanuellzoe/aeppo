@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- Fewer false alarms, found by checking 13 real repositories: `PY005` (and the other Python module rules) no longer treat a local object as the module it is named after (`yaml = YAML(typ="safe")` from ruamel, then `yaml.load`); `SRC002` ignores escape sequences next to a word (`"\nОставьте"`) and words that contain letters with no Latin lookalike (a real Russian or Greek word), while names that read as Latin are still reported; `AGT003` follows a "don't" on the line before a wrapped sentence, does not report "never tell the user to ...", and skips Markdown headings.
+
 ## 0.25.0 (2026-12-10)
 
 - `aeppo scan` and `aeppo check` of a local folder skip build output: folders tagged with a standard `CACHEDIR.TAG` (Cargo's `target/`), and, in a git repository, untracked files that git ignores. Committed files are always scanned. git is run with `core.fsmonitor` and hooks turned off from the command line, so repository settings cannot make it run a program. `--include-ignored` scans everything. A Rust project with a built `target/` went from 232 findings about its own build artifacts to none.
