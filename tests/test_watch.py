@@ -147,10 +147,95 @@ class InstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = watch.install(home=directory, env={}, runner=lambda *a, **k: self.fail("ran a command"), platform="linux", python="/usr/bin/python3")
+                code = watch.install(home=directory, env={}, runner=lambda *a, **k: self.fail("ran a command"), platform="freebsd13", python="/usr/bin/python3")
             self.assertEqual(code, 0)
             self.assertIn("0 9 * * * /usr/bin/python3 -I -m aeppo watch run --notify", out.getvalue())
             self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def recorder(self, returncode=0):
+        calls = []
+
+        class Done:
+            pass
+
+        def runner(command, **_kwargs):
+            calls.append(command)
+            done = Done()
+            done.returncode = returncode
+            return done
+        return calls, runner
+
+    def test_linux_systemd_user_timer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / "my code").mkdir()
+            calls, runner = self.recorder()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = watch.install(projects=[home / "my code"], hour=7, minute=5, home=home, env={}, runner=runner, platform="linux", python="/opt/py 3/bin/python3")
+            self.assertEqual(code, 0)
+            units = home / ".config" / "systemd" / "user"
+            service = (units / "aeppo-watch.service").read_text()
+            timer = (units / "aeppo-watch.timer").read_text()
+            self.assertIn('ExecStart="/opt/py 3/bin/python3" "-I" "-m" "aeppo" "watch" "run" "--notify" "--projects" "{}"'.format(home / "my code"), service)
+            self.assertIn("Type=oneshot", service)
+            self.assertIn("WorkingDirectory=", service)
+            self.assertIn("OnCalendar=*-*-* 07:05:00", timer)
+            self.assertIn("Persistent=true", timer)
+            self.assertEqual(calls, [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", "aeppo-watch.timer"]])
+            self.assertIn("07:05", out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                watch.status(home=home, env={"AEPPO_STATE_DIR": str(home / "state")}, platform="linux")
+            self.assertIn("installed (~/.config/systemd/user/aeppo-watch.timer)", out.getvalue())
+            calls.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(watch.uninstall(home=home, runner=runner, platform="linux", env={}), 0)
+            self.assertFalse((units / "aeppo-watch.timer").exists())
+            self.assertEqual(calls[0], ["systemctl", "--user", "disable", "--now", "aeppo-watch.timer"])
+
+    def test_systemd_escapes_and_failure_cleans_up(self):
+        self.assertEqual(watch._systemd_quote('a"b\\c%d$e'), '"a\\"b\\\\c%%d$$e"')
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            calls, runner = self.recorder(returncode=1)  # no systemd for this user (WSL, containers)
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                code = watch.install(home=home, env={}, runner=runner, platform="linux", python="/usr/bin/python3")
+            self.assertEqual(code, 2)
+            self.assertIn("cron", err.getvalue())
+            self.assertIn("* * * /usr/bin/python3 -I -m aeppo watch run --notify", out.getvalue())
+            self.assertEqual(list((home / ".config" / "systemd" / "user").iterdir()), [])
+
+    def test_windows_task_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            calls, runner = self.recorder()
+            env = {"LOCALAPPDATA": str(home / "AppData" / "Local")}
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = watch.install(hour=21, minute=0, home=home, env=env, runner=runner, platform="win32", python="C:\\Program Files\\Python\\python.exe")
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [["schtasks", "/Create", "/F", "/SC", "DAILY", "/TN", "aeppo-watch", "/ST", "21:00", "/TR",
+                                      '"C:\\Program Files\\Python\\python.exe" -I -m aeppo watch run --notify']])
+            calls.clear()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                watch.status(home=home, env=env, platform="win32", runner=runner)
+            self.assertIn("Task Scheduler task aeppo-watch", out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                watch.uninstall(home=home, runner=runner, platform="win32", env=env)
+            self.assertEqual(calls[-1], ["schtasks", "/Delete", "/F", "/TN", "aeppo-watch"])
+            long_paths = [home / ("p" * 120) / str(index) for index in range(2)]
+            for path in long_paths:
+                path.mkdir(parents=True)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(watch.install(projects=long_paths, home=home, env=env, runner=runner, platform="win32", python="python"), 2)
+            self.assertIn("261", err.getvalue())
+
+    def test_linux_notification_uses_arguments(self):
+        calls, runner = self.recorder()
+        from unittest import mock
+        with mock.patch("shutil.which", return_value="/usr/bin/notify-send"):
+            watch.notify_linux("aeppo: REVIEW", "$(echo hi) 1 new finding", runner=runner)
+        self.assertEqual(calls, [["/usr/bin/notify-send", "--app-name=aeppo", "--", "aeppo: REVIEW", "$(echo hi) 1 new finding"]])
+        with mock.patch("shutil.which", return_value=None):
+            watch.notify_linux("t", "m", runner=lambda *a, **k: self.fail("ran without notify-send"))
 
     def test_rejects_bad_time(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()):

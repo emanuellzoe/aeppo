@@ -1,13 +1,15 @@
 """aeppo watch: run the inventory on a schedule and report only what changed since the last run.
 
-State is kept in a per-user directory (``last.json`` and ``history.jsonl``). The schedule is a
-macOS LaunchAgent that the user installs with ``aeppo watch install``; nothing is scheduled
-otherwise. Notifications pass their text to ``osascript`` as arguments, never inside the script.
+State is kept in a per-user directory (``last.json`` and ``history.jsonl``). The schedule is
+installed only with ``aeppo watch install``: a LaunchAgent on macOS, a systemd user timer on
+Linux, a Task Scheduler task on Windows; nothing needs administrator rights. Notifications pass
+their text to ``osascript`` or ``notify-send`` as arguments, never through a shell or a script.
 """
 import datetime
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +18,8 @@ from aeppo import inventory
 from aeppo.findings import SEVERITY_ORDER
 
 LABEL = "dev.aeppo.watch"
+UNIT = "aeppo-watch"
+TASK = "aeppo-watch"
 _EXIT = {"danger": 3, "review": 1, "clear": 0}
 
 
@@ -64,6 +68,27 @@ def notify_macos(title, message, runner=None):
         runner(["/usr/bin/osascript"] + script + [title[:120], message[:240]], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def notify_linux(title, message, runner=None):
+    """Show a desktop notification with notify-send, if it is installed; the text goes as arguments."""
+    program = shutil.which("notify-send")
+    if not program:
+        return
+    runner = runner or subprocess.run
+    try:
+        runner([program, "--app-name=aeppo", "--", title[:120], message[:240]], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _default_notifier(platform):
+    platform = platform or sys.platform
+    if platform == "darwin":
+        return notify_macos
+    if platform.startswith("linux"):
+        return notify_linux
+    return lambda title, message: None
 
 
 def _now():
@@ -117,10 +142,10 @@ def run(projects=(), offline=False, notify=False, state=None, home=None, env=Non
     if notify and new_keys and level != "clear":
         first = current[new_keys[0]]
         message = "{} new finding(s). {}: {}".format(len(new_keys), first["where"], first["message"])
-        (notifier or notify_macos)("aeppo: {}".format(level.upper()), message)
+        (notifier or _default_notifier(platform))("aeppo: {}".format(level.upper()), message)
     elif notify and new_startup:
         message = "{} new startup item(s): {}".format(len(new_startup), new_startup[0])
-        (notifier or notify_macos)("aeppo: new startup item", message)
+        (notifier or _default_notifier(platform))("aeppo: new startup item", message)
     return _EXIT[level]
 
 
@@ -128,24 +153,78 @@ def _plist_path(home=None):
     return (Path(home) if home else Path.home()) / "Library" / "LaunchAgents" / (LABEL + ".plist")
 
 
-def install(projects=(), hour=9, minute=0, home=None, env=None, runner=None, platform=None, python=None):
-    """Write a LaunchAgent that runs ``aeppo watch run --notify`` daily and load it (macOS only)."""
-    platform = platform or sys.platform
-    python = python or sys.executable
-    arguments = [python, "-I", "-m", "aeppo", "watch", "run", "--notify"] + [part for item in projects for part in ("--projects", os.path.abspath(str(item)))]
-    if platform != "darwin":
-        print("aeppo watch install supports macOS (launchd) only. On this system, schedule it yourself, for example with cron:")
-        print("  {} {} * * * {}".format(minute, hour, " ".join(arguments)))
-        return 0
+def _systemd_dir(home=None, env=None):
+    home = Path(home) if home else Path.home()
+    env = os.environ if env is None else env
+    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "systemd" / "user"
+
+
+def _systemd_quote(argument):
+    """One ExecStart argument: quoted, with systemd's escapes for backslash, quote, % and $."""
+    return '"' + argument.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
+
+
+def _windows_quote(argument):
+    return '"' + argument.replace('"', '') + '"' if (" " in argument or not argument) else argument.replace('"', '')
+
+
+def _check_schedule(projects, hour, minute):
     if not 0 <= hour <= 23 or not 0 <= minute <= 59:
         print("aeppo: error: --hour must be 0-23 and --minute 0-59", file=sys.stderr)
-        return 2
+        return False
     for item in projects:
         if not Path(item).is_dir():
             print("aeppo: error: {} is not a directory".format(item), file=sys.stderr)
-            return 2
+            return False
+    return True
+
+
+def _run(runner, command, **options):
+    """Run a system command; None when the program does not exist."""
+    try:
+        return runner(command, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **options)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _ok(result):
+    return result is not None and getattr(result, "returncode", 0) == 0
+
+
+def _cron_hint(arguments, hour, minute):
+    print("  {} {} * * * {}".format(minute, hour, " ".join(arguments)))
+
+
+def install(projects=(), hour=9, minute=0, home=None, env=None, runner=None, platform=None, python=None):
+    """Schedule ``aeppo watch run --notify`` every day: launchd on macOS, a systemd user timer on
+    Linux, Task Scheduler on Windows. Other systems get a cron line to add by hand."""
+    platform = platform or sys.platform
+    python = python or sys.executable
+    arguments = [python, "-I", "-m", "aeppo", "watch", "run", "--notify"] + [part for item in projects for part in ("--projects", os.path.abspath(str(item)))]
+    if not _check_schedule(projects, hour, minute):
+        return 2
     runner = runner or subprocess.run
     state = state_dir(home, env, platform)
+    if platform == "darwin":
+        return _install_launchd(arguments, hour, minute, home, state, runner)
+    if platform.startswith("linux"):
+        return _install_systemd(arguments, hour, minute, home, env, state, runner)
+    if platform.startswith("win"):
+        return _install_task(arguments, hour, minute, home, state, runner)
+    print("aeppo watch install supports macOS, Linux (systemd) and Windows. On this system, schedule it yourself, for example with cron:")
+    _cron_hint(arguments, hour, minute)
+    return 0
+
+
+def _installed(what, hour, minute, home, state, schedule):
+    print("Installed: aeppo watch runs every day at {:02d}:{:02d} and {}.".format(hour, minute, what))
+    print("  schedule: {}".format(schedule))
+    print("  log and state: {}".format(inventory.display(state, home)))
+    print("Run it now with: aeppo watch run   Remove it with: aeppo watch uninstall")
+    return 0
+
+
+def _install_launchd(arguments, hour, minute, home, state, runner):
     state.mkdir(parents=True, exist_ok=True)
     plist = _plist_path(home)
     plist.parent.mkdir(parents=True, exist_ok=True)
@@ -165,30 +244,102 @@ def install(projects=(), hour=9, minute=0, home=None, env=None, runner=None, pla
     if getattr(loaded, "returncode", 0) != 0:
         print("aeppo: error: launchctl could not load {}".format(inventory.display(plist, home)), file=sys.stderr)
         return 2
-    print("Installed: aeppo watch runs every day at {:02d}:{:02d} and notifies you about new findings.".format(hour, minute))
-    print("  schedule: {}".format(inventory.display(plist, home)))
-    print("  log and state: {}".format(inventory.display(state, home)))
-    print("Run it now with: aeppo watch run   Remove it with: aeppo watch uninstall")
-    return 0
+    return _installed("notifies you about new findings", hour, minute, home, state, inventory.display(plist, home))
 
 
-def uninstall(home=None, runner=None, platform=None):
+def _install_systemd(arguments, hour, minute, home, env, state, runner):
+    state.mkdir(parents=True, exist_ok=True)
+    folder = _systemd_dir(home, env)
+    folder.mkdir(parents=True, exist_ok=True)
+    service, timer = folder / (UNIT + ".service"), folder / (UNIT + ".timer")
+    log = _systemd_quote(str(state / "watch.log"))[1:-1]
+    _write_atomic(service, "\n".join([
+        "[Unit]", "Description=aeppo watch: daily check of what is installed and what starts by itself", "",
+        "[Service]", "Type=oneshot",
+        # Run from aeppo's own folder so nothing in another working directory is imported.
+        "WorkingDirectory=" + _systemd_quote(str(state))[1:-1],
+        "ExecStart=" + " ".join(_systemd_quote(argument) for argument in arguments),
+        "StandardOutput=append:" + log, "StandardError=append:" + log, "",
+    ]))
+    _write_atomic(timer, "\n".join([
+        "[Unit]", "Description=Run aeppo watch every day", "",
+        # Persistent: a check missed while the machine was off runs at the next start.
+        "[Timer]", "OnCalendar=*-*-* {:02d}:{:02d}:00".format(hour, minute), "Persistent=true", "",
+        "[Install]", "WantedBy=timers.target", "",
+    ]))
+    reloaded = _run(runner, ["systemctl", "--user", "daemon-reload"])
+    enabled = _run(runner, ["systemctl", "--user", "enable", "--now", UNIT + ".timer"]) if _ok(reloaded) else None
+    if not _ok(enabled):
+        for path in (service, timer):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        print("aeppo: error: could not start a systemd user timer (is systemd running for your user?). Schedule it with cron instead:", file=sys.stderr)
+        _cron_hint(arguments, hour, minute)
+        return 2
+    return _installed("notifies you about new findings (with notify-send, when installed)", hour, minute, home, state, inventory.display(timer, home))
+
+
+def _install_task(arguments, hour, minute, home, state, runner):
+    state.mkdir(parents=True, exist_ok=True)
+    command = " ".join(_windows_quote(argument) for argument in arguments)
+    if len(command) > 261:
+        print("aeppo: error: the command is longer than Task Scheduler accepts (261 characters); use fewer or shorter --projects paths", file=sys.stderr)
+        return 2
+    created = _run(runner, ["schtasks", "/Create", "/F", "/SC", "DAILY", "/TN", TASK, "/ST", "{:02d}:{:02d}".format(hour, minute), "/TR", command])
+    if not _ok(created):
+        print("aeppo: error: Task Scheduler (schtasks) could not create the task", file=sys.stderr)
+        return 2
+    return _installed("records what is new", hour, minute, home, state, "Task Scheduler task " + TASK)
+
+
+def uninstall(home=None, runner=None, platform=None, env=None):
     platform = platform or sys.platform
-    plist = _plist_path(home)
-    if platform != "darwin" or not plist.exists():
+    runner = runner or subprocess.run
+    removed = False
+    if platform == "darwin":
+        plist = _plist_path(home)
+        if plist.exists():
+            runner(["/bin/launchctl", "bootout", "gui/{}/{}".format(os.getuid(), LABEL)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            plist.unlink()
+            removed = True
+    elif platform.startswith("linux"):
+        folder = _systemd_dir(home, env)
+        files = [folder / (UNIT + ".service"), folder / (UNIT + ".timer")]
+        if any(path.exists() for path in files):
+            _run(runner, ["systemctl", "--user", "disable", "--now", UNIT + ".timer"])
+            for path in files:
+                if path.exists():
+                    path.unlink()
+            _run(runner, ["systemctl", "--user", "daemon-reload"])
+            removed = True
+    elif platform.startswith("win"):
+        removed = _ok(_run(runner, ["schtasks", "/Delete", "/F", "/TN", TASK]))
+    if not removed:
         print("aeppo watch is not installed.")
         return 0
-    runner = runner or subprocess.run
-    runner(["/bin/launchctl", "bootout", "gui/{}/{}".format(os.getuid(), LABEL)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    plist.unlink()
-    print("Removed the aeppo watch schedule. Its history is kept in {}.".format(inventory.display(state_dir(home, platform=platform), home)))
+    print("Removed the aeppo watch schedule. Its history is kept in {}.".format(inventory.display(state_dir(home, env, platform), home)))
     return 0
 
 
-def status(home=None, env=None, platform=None, limit=10):
+def _schedule(home, env, platform, runner):
+    if platform == "darwin":
+        plist = _plist_path(home)
+        return inventory.display(plist, home) if plist.exists() else None
+    if platform.startswith("linux"):
+        timer = _systemd_dir(home, env) / (UNIT + ".timer")
+        return inventory.display(timer, home) if timer.exists() else None
+    if platform.startswith("win"):
+        return "Task Scheduler task " + TASK if _ok(_run(runner or subprocess.run, ["schtasks", "/Query", "/TN", TASK])) else None
+    return None
+
+
+def status(home=None, env=None, platform=None, limit=10, runner=None):
+    platform = platform or sys.platform
     state = state_dir(home, env, platform)
-    plist = _plist_path(home)
-    schedule = "installed ({})".format(inventory.display(plist, home)) if plist.exists() else "not installed (aeppo watch install)"
+    where = _schedule(home, env, platform, runner)
+    schedule = "installed ({})".format(where) if where else "not installed (aeppo watch install)"
     print("Schedule: " + schedule)
     try:
         entries = [json.loads(line) for line in (state / "history.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]

@@ -248,14 +248,22 @@ Only package names, ecosystems and versions are sent to OSV.dev. Credential valu
 
 ```sh
 aeppo watch run --projects ~/code      # check once; report only what is new or fixed since the last check
-aeppo watch install --projects ~/code  # macOS: run it every day at 09:00 and notify you (--hour, --minute)
+aeppo watch install --projects ~/code  # run it every day at 09:00 and notify you (--hour, --minute); macOS, Linux, Windows
 aeppo watch status                     # the schedule and the last checks
 aeppo watch uninstall                  # remove the schedule; the history is kept
 ```
 
 `aeppo watch run` runs the same checks as `aeppo inventory`, keeps the result in a per-user folder (`~/Library/Application Support/aeppo/watch` on macOS, `$XDG_STATE_HOME/aeppo/watch` elsewhere, or `AEPPO_STATE_DIR`), and prints only the findings that are new since the previous run, plus how many were fixed. It also lists startup items (launch agents and daemons, systemd user units, autostart entries) that were not there at the previous run, even when they have no finding, because a new one is how software, wanted or not, makes itself start again; with `--notify` they are announced too. They do not change the exit code. The first run records the current findings as the starting point. Its exit code reflects the new findings only (3, 1 or 0). With `--notify`, a new finding of medium severity or above shows a macOS notification; its text is passed to `osascript` as arguments, never as script code.
 
-`aeppo watch install` is the only command that changes your system's schedule, and only when you run it: it writes `~/Library/LaunchAgents/dev.aeppo.watch.plist`, which runs `python -I -m aeppo watch run --notify` daily from aeppo's state folder (isolated mode, so nothing from another working directory is imported), with its output in `watch.log` there. On other systems it prints a cron line to add yourself and changes nothing.
+`aeppo watch install` is the only command that changes your system's schedule, and only when you run it. None of it needs administrator rights, and each schedule runs `python -I -m aeppo watch run --notify` (isolated mode, so nothing from another working directory is imported):
+
+| System | What it creates | Notifications |
+|---|---|---|
+| macOS | `~/Library/LaunchAgents/dev.aeppo.watch.plist`, loaded with `launchctl`; runs from aeppo's state folder, output in `watch.log` there | macOS notification (`osascript`) |
+| Linux | a systemd user timer: `~/.config/systemd/user/aeppo-watch.service` and `.timer` (`Persistent=true`, so a check missed while the machine was off runs at the next start), enabled with `systemctl --user`; output in `watch.log` in the state folder | `notify-send`, when installed |
+| Windows | a Task Scheduler task `aeppo-watch` (`schtasks /SC DAILY`) | none; read `aeppo watch status` or `aeppo dashboard --watch` |
+
+If systemd is not running for your user (some containers and WSL setups), the unit files are removed again and a cron line is printed instead. Other systems get a cron line to add yourself and nothing changes. `aeppo watch uninstall` removes the schedule and keeps the history; `aeppo watch status` shows whether it is installed and the last checks.
 
 ## Trying a project in a sandbox
 
