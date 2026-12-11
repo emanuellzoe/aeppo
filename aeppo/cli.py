@@ -118,7 +118,7 @@ def main(argv=None):
     watch_run.add_argument("--projects", action="append", default=[], type=Path, metavar="DIR", help="also check the projects in DIR; may be repeated")
     watch_run.add_argument("--offline", action="store_true", help="no OSV.dev or marketplace lookups")
     watch_run.add_argument("--notify", action="store_true", help="show a macOS notification when something new needs attention")
-    watch_install = watch_commands.add_parser("install", help="run 'aeppo watch run --notify' every day (macOS LaunchAgent)")
+    watch_install = watch_commands.add_parser("install", help="run 'aeppo watch run --notify' every day (launchd on macOS, a systemd user timer on Linux, Task Scheduler on Windows)")
     watch_install.add_argument("--projects", action="append", default=[], type=Path, metavar="DIR", help="also check the projects in DIR; may be repeated")
     watch_install.add_argument("--hour", type=int, default=9, help="hour of the daily check, 0-23 (default 9)")
     watch_install.add_argument("--minute", type=int, default=0, help="minute of the daily check (default 0)")

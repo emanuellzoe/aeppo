@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo watch install`, `uninstall` and `status` work on Linux, with a systemd user timer (`Persistent=true`, so a check missed while the machine was off runs at the next start; arguments quoted for systemd, including `%` and `$`; falls back to printing a cron line when systemd is not running for the user), and on Windows, with a Task Scheduler task. No administrator rights are needed. On Linux, `--notify` uses `notify-send` when it is installed, passing the text as arguments.
+
 ## 0.26.1 (2026-12-10)
 
 Security fixes, found by testing aeppo against itself:
