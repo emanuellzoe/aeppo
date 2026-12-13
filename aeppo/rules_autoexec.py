@@ -368,8 +368,40 @@ def _build_wrapper(lines):
     return hits
 
 
+# $(warning ...), $(info ...) and $(error ...) only print their text (quotes are literal text in
+# make), so only a $(shell ...) inside them runs. Recipe prefixes (@ silent, - ignore errors,
+# + always run) come before the command itself.
+_MAKE_MESSAGE = re.compile(r"^\s*\$[({](?:warning|info|error)\s")
+_MAKE_SHELL = re.compile(r"\$[({]shell\s")
+_RECIPE_PREFIX = re.compile(r"^\s*[@+-]+")
+
+
+def _make_shell_calls(line):
+    """The commands inside each ``$(shell ...)`` of a make line, with nested parentheses balanced."""
+    commands = []
+    for match in _MAKE_SHELL.finditer(line):
+        opening = line[match.start() + 1]
+        closing = ")" if opening == "(" else "}"
+        depth, index = 1, match.end()
+        while index < len(line) and depth:
+            depth += line[index] == opening
+            depth -= line[index] == closing
+            index += 1
+        commands.append(line[match.end():index - 1 if depth == 0 else index])
+    return commands
+
+
 def _makefile(lines):
-    return _shell_lines(lines, skip_prefixes=("#",))
+    hits = []
+    for number, line in enumerate(lines, start=1):
+        if line.lstrip().startswith("#"):
+            continue
+        commands = _make_shell_calls(line) if _MAKE_MESSAGE.match(line) else [_RECIPE_PREFIX.sub("", line, count=1)]
+        rules = []
+        for command in commands:
+            rules.extend(rule for rule in rules_shell.check_command(command) if rule not in rules)
+        hits.extend((number, rule_id, None, None) for rule_id in rules)
+    return hits
 
 
 _VSCODE_PROGRAM_KEY = re.compile(r'^\s*"([\w.-]*(?:[Pp]ath|[Ee]xecutable|[Rr]untime|[Ss]erver[Pp]ath|[Ii]nterpreter[\w]*|alternateTools[\w.]*)|terminal\.integrated\.[\w.]*)"\s*:\s*(.+)$')

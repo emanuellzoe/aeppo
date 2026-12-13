@@ -1,0 +1,36 @@
+name: Accuracy
+
+# False alarms on popular benign repositories (benchmarks/repos.json, pinned commits), compared
+# with benchmarks/baseline.json. The repositories are cloned the way `aeppo check` clones (no
+# hooks, submodules or LFS) and only read as text; nothing from them is built or run.
+on:
+  pull_request:
+    paths:
+      - "aeppo/**"
+      - "benchmarks/**"
+      - "scripts/accuracy.py"
+      - "tests/corpus/**"
+      - "tests/test_corpus.py"
+      - ".github/workflows/accuracy.yml"
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  accuracy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Benchmark against the baseline
+        run: python scripts/accuracy.py --check --markdown "$GITHUB_STEP_SUMMARY"
