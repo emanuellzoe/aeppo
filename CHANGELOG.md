@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.28.0 (2026-12-13)
 
 - Accuracy benchmark: `scripts/accuracy.py` scans 18 popular benign repositories pinned to a commit (cloned like `aeppo check`, read as text) and the detection corpus, and reports DANGER/REVIEW verdicts, findings per 1,000 files and detection per rule. `--check` compares with `benchmarks/baseline.json`; the new "Accuracy" workflow runs it on rule changes and weekly. Results are in the README.
 - The corpus now covers every static rule: AI agent files (AGT001 to AGT007, MCP001 to MCP004), Slack, OpenAI and Google keys, and committed binaries. Agent samples are generated at test time so no injection text is committed.
