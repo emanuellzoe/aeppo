@@ -1,0 +1,113 @@
+{
+  "_about": "Popular repositories believed benign, pinned to a commit. aeppo only reads them as text: they are cloned shallowly with hooks, submodules and LFS off, exactly like aeppo check, and never built or run. Any DANGER verdict here is a false alarm. Update a commit only together with benchmarks/baseline.json.",
+  "repos": [
+    {
+      "repo": "psf/requests",
+      "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+      "kind": "python",
+      "note": "HTTP library"
+    },
+    {
+      "repo": "pallets/flask",
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+      "kind": "python",
+      "note": "web framework"
+    },
+    {
+      "repo": "expressjs/express",
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "kind": "javascript",
+      "note": "web framework"
+    },
+    {
+      "repo": "axios/axios",
+      "commit": "26fd9fd43a0c8690341a4254abcd60649c27e9c2",
+      "kind": "javascript",
+      "note": "HTTP client, npm scripts and CI"
+    },
+    {
+      "repo": "spf13/cobra",
+      "commit": "27be41434d8149d6d08273b751ec070ad9bf6479",
+      "kind": "go",
+      "note": "CLI library"
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "kind": "rust",
+      "note": "CLI with build.rs"
+    },
+    {
+      "repo": "sinatra/sinatra",
+      "commit": "2e3f79139154b8bfdaad7ad516f35dcb0e70446a",
+      "kind": "ruby",
+      "note": "web framework"
+    },
+    {
+      "repo": "laravel/laravel",
+      "commit": "9a374465724e2e6d2d6c93ed4a607748dedafc89",
+      "kind": "php",
+      "note": "app skeleton with composer scripts"
+    },
+    {
+      "repo": "nvm-sh/nvm",
+      "commit": "2c3c81460220c3164d991cfcd68f130dc85e25e2",
+      "kind": "shell",
+      "note": "installer documented as curl | bash"
+    },
+    {
+      "repo": "ohmyzsh/ohmyzsh",
+      "commit": "8e3f188f0163b652e8c899bc47aae5ba66cfce45",
+      "kind": "shell",
+      "note": "shell framework that edits .zshrc"
+    },
+    {
+      "repo": "actions/checkout",
+      "commit": "f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a",
+      "kind": "actions",
+      "note": "GitHub Action"
+    },
+    {
+      "repo": "vercel/next-learn",
+      "commit": "bb2558441a6673ab76c89914c25018bffa27a2ba",
+      "kind": "javascript",
+      "note": "Next.js course apps"
+    },
+    {
+      "repo": "modelcontextprotocol/servers",
+      "commit": "172e0d52ae4add9ce7bbade3bfa842fce34157ce",
+      "kind": "agent",
+      "note": "reference MCP servers"
+    },
+    {
+      "repo": "anthropics/claude-code",
+      "commit": "9d2b90807dacc0062c58c8c88370d97e1bcf16c0",
+      "kind": "agent",
+      "note": "plugins, hooks and agent files"
+    },
+    {
+      "repo": "fortra/impacket",
+      "commit": "ae0c07c089fa8fc08aa26c6fbc058fbc322c3582",
+      "kind": "security",
+      "note": "offensive network tooling (benign, noisy)"
+    },
+    {
+      "repo": "CISOfy/lynis",
+      "commit": "a9527dc768f447bce71205fa3f2b0f78492844c0",
+      "kind": "security",
+      "note": "system audit shell scripts"
+    },
+    {
+      "repo": "stamparm/maltrail",
+      "commit": "691a3f6a1cd6d98a4382ec13232aef55507448f0",
+      "kind": "security",
+      "note": "malicious-traffic detection with IOC lists"
+    },
+    {
+      "repo": "trufflesecurity/trufflehog",
+      "commit": "0818c00ed22b805bce45df7fb0d8b9c775c6f75e",
+      "kind": "security",
+      "note": "secret scanner with detector test data"
+    }
+  ]
+}

@@ -8,6 +8,13 @@
 
 `scan`, `check` and `inventory` read files as text and never run the code they look at; only `aeppo try` runs a project, inside a container. It covers selected Python, JavaScript, TypeScript, configuration, and dependency-manifest files. Python rules match real calls using the standard-library `ast` module; Go, Rust, Java/Kotlin, PHP and Ruby rules run on a small lexer that separates code from comments and strings; JavaScript, TypeScript, secret, and dependency rules are pattern-based. Findings do not prove that code is malicious or that a credential is valid; false positives and false negatives are possible.
 
+## Accuracy
+
+Measured by `scripts/accuracy.py`, which CI runs on every rule change and weekly:
+
+- **False alarms on benign code.** 18 popular repositories (11,141 files: requests, Flask, Express, axios, cobra, ripgrep, Sinatra, Laravel, nvm, Oh My Zsh, actions/checkout, Next.js Learn, the MCP reference servers, Claude Code, and the security tools Impacket, Lynis, Maltrail and TruffleHog), pinned to a commit and scanned like `aeppo check`: **0 DANGER verdicts**, 7 REVIEW, 11 with no known issues. The REVIEW verdicts point at code that really does what the rule describes (Flask and Impacket call `exec`, Sinatra calls `eval`, axios's docs package has a `postinstall` script, the MCP servers repository has a Claude Code hook), and most of the rest is test data in the security tools. CI fails when a verdict gets worse or a finding count goes up on any of them ([benchmarks/](benchmarks/)).
+- **Detection.** All 104 inert malicious samples in the corpus are reported exactly as expected and all 45 benign look-alikes stay quiet; every static rule has at least one sample, and 3 documented misses are kept as samples so a fix shows up. The corpus is synthetic: it measures coverage of known techniques, not how much real-world malware aeppo would catch.
+
 ## Requirements
 
 - Python 3.9 or later
@@ -518,6 +525,7 @@ During directory traversal, aeppo enters `.github/workflows`, `.vscode` (only `t
 
 ```bash
 python3 -m unittest discover -s tests -v
+python3 scripts/accuracy.py --check   # false alarms on benchmarks/repos.json (clones them; needs network)
 ```
 
 Contributions adding rules should include positive and negative tests with dummy values, never real credentials. Split dummy secrets and risky call strings in test sources (for example `"AKIA" + "..."`) so aeppo's own scan of this repository stays clean.

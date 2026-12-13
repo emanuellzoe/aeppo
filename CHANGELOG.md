@@ -2,6 +2,13 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- Accuracy benchmark: `scripts/accuracy.py` scans 18 popular benign repositories pinned to a commit (cloned like `aeppo check`, read as text) and the detection corpus, and reports DANGER/REVIEW verdicts, findings per 1,000 files and detection per rule. `--check` compares with `benchmarks/baseline.json`; the new "Accuracy" workflow runs it on rule changes and weekly. Results are in the README.
+- The corpus now covers every static rule: AI agent files (AGT001 to AGT007, MCP001 to MCP004), Slack, OpenAI and Google keys, and committed binaries. Agent samples are generated at test time so no injection text is committed.
+- Fixed: `curl ... | sh` inside a Makefile `$(warning ...)`, `$(info ...)` or `$(error ...)` message, which make only prints, gave a DANGER verdict (spf13/cobra). A `$(shell ...)` inside the message is still checked, and `@echo` recipe lines are treated like `echo`.
+- Fixed: SRC002 reported lookalike letters in whole-line comments, such as a comment explaining IDN homographs (stamparm/maltrail). Identifiers and strings are still checked.
+
 ## 0.27.0 (2026-12-11)
 
 - `aeppo watch install`, `uninstall` and `status` work on Linux, with a systemd user timer (`Persistent=true`, so a check missed while the machine was off runs at the next start; arguments quoted for systemd, including `%` and `$`; falls back to printing a cron line when systemd is not running for the user), and on Windows, with a Task Scheduler task. No administrator rights are needed. On Linux, `--notify` uses `notify-send` when it is installed, passing the text as arguments.

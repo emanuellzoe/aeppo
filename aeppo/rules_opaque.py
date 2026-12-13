@@ -100,13 +100,16 @@ def packed_findings(lines, language, skip_lines=()):
 _CONFUSABLES = set("аеорсухіјѕԁһӏԛԝАВЕЅІЈКМНОРСТХУԌονΑΒΕΖΗΙΚΜΝΟΡΤΥΧϲϳ")
 _WORD = re.compile(r"[^\W\d_](?:\w)*")
 _LATIN = re.compile(r"[A-Za-z]")
+# A whole-line comment cannot change what code does: security docs and tests write lookalikes
+# there on purpose (`\u0430pple.com` to explain IDN homographs). Identifiers and strings stay checked.
+_COMMENT_LINE = re.compile(r"^\s*(?://|#(?!include\b|define\b|if)|/\*|\*|--\s|<!--)")
 
 
 def homoglyph_findings(lines):
     """Return [(line, rule_id, severity, message)] for words mixing ASCII letters with lookalikes."""
     found = []
     for line_number, line in enumerate(lines, start=1):
-        if line.isascii():
+        if line.isascii() or _COMMENT_LINE.match(line):
             continue
         # "\nОставьте" in a string is an escape and a Cyrillic word, not one mixed word.
         line = re.sub(r"\\(?:[nrtvfab0]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})", " ", line)
