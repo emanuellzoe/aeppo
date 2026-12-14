@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory --format sarif` writes SARIF 2.1.0 for SARIF viewers and other tools. Each result points at the file or folder it is about (a credential file, an extension or global package folder), has a fingerprint that is stable between runs, and names the tool for package advisories. Paths under the home folder are relative to a `HOME` base that is described but not given, so the report does not carry the user name; paths elsewhere (such as `/opt/homebrew`) are absolute `file://` URIs.
+
 ## 0.28.0 (2026-12-13)
 
 - Accuracy benchmark: `scripts/accuracy.py` scans 18 popular benign repositories pinned to a commit (cloned like `aeppo check`, read as text) and the detection corpus, and reports DANGER/REVIEW verdicts, findings per 1,000 files and detection per rule. `--check` compares with `benchmarks/baseline.json`; the new "Accuracy" workflow runs it on rule changes and weekly. Results are in the README.

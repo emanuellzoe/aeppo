@@ -170,6 +170,57 @@ class InventoryTests(unittest.TestCase):
         self.assertIn('href="https://osv.dev/vulnerability/GHSA-aaaa-bbbb-cccc"', page)
         self.assertIn("pnpm add -g demo-deploy@latest", page)
 
+    def sarif(self):
+        fake = FakeOSV({("npm", "undici", "5.28.4"): ["GHSA-aaaa-bbbb-cccc"]}, {"GHSA-aaaa-bbbb-cccc": record("GHSA-aaaa-bbbb-cccc", "undici", database_specific={"severity": "HIGH"})})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = inventory.run(output_format="sarif", home=self.home, env={}, system_paths=False, client=osv.Client(fetch=fake),
+                                 fetch_marketplace=lambda url: {"malicious": ["Bad.Stealer"]})
+        return code, out.getvalue()
+
+    def test_sarif_report_points_at_files_without_the_user_name(self):
+        code, text = self.sarif()
+        self.assertEqual(code, 3)  # same exit codes as the other formats
+        self.assertNotIn(str(self.home), text)
+        run = json.loads(text)["runs"][0]
+        self.assertEqual(json.loads(text)["version"], "2.1.0")
+        self.assertIn("HOME", run["originalUriBaseIds"])
+        self.assertNotIn("uri", run["originalUriBaseIds"]["HOME"])
+        results = {result["ruleId"]: result for result in run["results"]}
+        self.assertLessEqual({"EXT001", "EXT002", "VULN001"}, set(results))
+        rule_ids = [rule["id"] for rule in run["tool"]["driver"]["rules"]]
+        for result in run["results"]:
+            artifact = result["locations"][0]["physicalLocation"]["artifactLocation"]
+            self.assertEqual(artifact["uriBaseId"], "HOME")
+            self.assertFalse(artifact["uri"].startswith(("/", "file:")))
+            self.assertEqual(rule_ids[result["ruleIndex"]], result["ruleId"])
+            self.assertTrue(result["partialFingerprints"]["aeppo/v1"])
+        # A folder (the extension, the pnpm install) has no line region and ends in a slash.
+        extension = results["EXT001"]["locations"][0]["physicalLocation"]
+        self.assertEqual(extension["artifactLocation"]["uri"], ".vscode/extensions/bad.stealer-9.9.9/")
+        self.assertNotIn("region", extension)
+        # The vulnerable package names the tool it belongs to.
+        self.assertIn("pnpm global demo-deploy", results["VULN001"]["message"]["text"])
+
+    def test_sarif_paths_outside_home_are_absolute_file_uris(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory).resolve() / "brew"
+            write(prefix / "Cellar" / "tapped" / "2.0" / "INSTALL_RECEIPT.json", json.dumps({"time": 1, "installed_on_request": True, "source": {"tap": "someone/tools"}}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                inventory.run(output_format="sarif", offline=True, home=self.home, env={"HOMEBREW_PREFIX": str(prefix)}, system_paths=False)
+            results = [r for r in json.loads(out.getvalue())["runs"][0]["results"] if r["ruleId"] == "BREW001"]
+            self.assertEqual(len(results), 1)
+            artifact = results[0]["locations"][0]["physicalLocation"]["artifactLocation"]
+            self.assertNotIn("uriBaseId", artifact)
+            self.assertEqual(artifact["uri"], (prefix / "Cellar" / "tapped" / "2.0").as_uri() + "/")
+
+    def test_sarif_fingerprints_are_stable(self):
+        first = [result["partialFingerprints"] for result in json.loads(self.sarif()[1])["runs"][0]["results"]]
+        second = [result["partialFingerprints"] for result in json.loads(self.sarif()[1])["runs"][0]["results"]]
+        self.assertEqual(first, second)
+        self.assertEqual(len({item["aeppo/v1"] for item in first}), len(first))
+
     def test_homebrew(self):
         env = {"HOMEBREW_PREFIX": str(self.home / "brew")}
         tools = {(source.kind, tool.name): tool for source, items in inventory.collect(inventory.discover(self.home, env=env, system_paths=False)) for tool in items}
