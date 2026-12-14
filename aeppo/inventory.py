@@ -8,10 +8,12 @@ Credential files are checked for what they hold (kind and count), never for the 
 running a tool is exactly what a compromised one wants.
 """
 import datetime
+import hashlib
 import json
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 from collections import namedtuple
 from pathlib import Path
@@ -684,6 +686,52 @@ def _json_report(inventory, found, level, checked, home):
     }, indent=2)
 
 
+def _sarif_report(inventory, found, home):
+    """SARIF 2.1.0 for editors and other tools. Paths under the home folder are relative to the
+    HOME base, which is described but not given, so the file does not carry the user name."""
+    from aeppo.report import format_sarif
+
+    home_text = str(Path(home) if home else Path.home())
+    places = {}
+    for source, tools in inventory:
+        for tool in tools:
+            places[tool_label(source, tool, home)] = tool.location
+            places.setdefault(display(tool.location, home), tool.location)
+
+    def location_for(finding):
+        place = places.get(finding.path)
+        text = str(place) if place is not None else finding.path
+        if text.startswith("~"):
+            text = home_text + text[1:]
+        is_file = os.path.isfile(text)
+        suffix = "" if is_file or text.endswith(("/", os.sep)) else "/"
+        if text == home_text or text.startswith(home_text + os.sep):
+            relative = os.path.relpath(text, home_text).replace(os.sep, "/")
+            artifact = {"uri": urllib.parse.quote("" if relative == "." else relative + suffix), "uriBaseId": "HOME"}
+        elif os.path.isabs(text):
+            artifact = {"uri": Path(text).as_uri() + suffix}
+        else:
+            artifact = {"uri": urllib.parse.quote(text)}
+        physical = {"artifactLocation": artifact}
+        if is_file and finding.line >= 1:
+            physical["region"] = {"startLine": finding.line}
+        return physical
+
+    def message_for(finding):
+        prefix = "{}: ".format(finding.path) if finding.path in places and places[finding.path] is not None and finding.path != display(places[finding.path], home) else ""
+        return "{}{} {}".format(prefix, finding.message, finding.recommendation)
+
+    def fingerprint_for(finding):
+        if finding.fingerprint:
+            return finding.fingerprint
+        return hashlib.sha256("\0".join((finding.rule_id, finding.path, finding.message)).encode("utf-8")).hexdigest()[:32]
+
+    document = json.loads(format_sarif(found, location_for=location_for, message_for=message_for, fingerprint_for=fingerprint_for))
+    document["runs"][0]["originalUriBaseIds"] = {"HOME": {"description": {"text": "Your home folder. Left out so the report does not carry your user name; point your SARIF viewer at it to open the files."}}}
+    document["runs"][0]["automationDetails"] = {"id": "aeppo/inventory/"}
+    return json.dumps(document, indent=2)
+
+
 class InventoryError(Exception):
     pass
 
@@ -742,6 +790,8 @@ def run(output_format="text", output=None, offline=False, show_details=False, pr
         report = _json_report(inventory, found, level, not offline, home)
     elif output_format == "html":
         report = _html_report(inventory, found, details, level, not offline, home)
+    elif output_format == "sarif":
+        report = _sarif_report(inventory, found, home)
     else:
         report = _text_report(inventory, found, details, level, not offline, home, show_details)
     if output:

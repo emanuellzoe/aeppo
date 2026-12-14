@@ -23,8 +23,13 @@ def format_json(findings):
     return json.dumps([finding.__dict__ for finding in findings], indent=2)
 
 
-def format_sarif(findings, uri_for=lambda finding: finding.path):
-    """Render findings as SARIF 2.1.0; ``uri_for`` maps a finding to its artifact URI."""
+def format_sarif(findings, uri_for=lambda finding: finding.path, location_for=None, message_for=None, fingerprint_for=None):
+    """Render findings as SARIF 2.1.0.
+
+    ``uri_for`` maps a finding to its artifact URI. ``location_for`` replaces the whole
+    physicalLocation (aeppo inventory points at folders and home-relative paths),
+    ``message_for`` the message text, and ``fingerprint_for`` the partial fingerprint.
+    """
     rule_ids = sorted(RULES)
     rule_index = {rule_id: index for index, rule_id in enumerate(rule_ids)}
     rules = []
@@ -46,21 +51,19 @@ def format_sarif(findings, uri_for=lambda finding: finding.path):
         )
     results = []
     for finding in findings:
+        if location_for is not None:
+            physical = location_for(finding)
+        else:
+            physical = {"artifactLocation": {"uri": uri_for(finding)}, "region": {"startLine": finding.line}}
+        text = message_for(finding) if message_for is not None else "{} {}".format(finding.message, finding.recommendation)
         results.append(
             {
                 "ruleId": finding.rule_id,
                 "ruleIndex": rule_index[finding.rule_id],
                 "level": _SARIF_LEVELS.get(finding.severity, "warning"),
-                "message": {"text": "{} {}".format(finding.message, finding.recommendation)},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": uri_for(finding)},
-                            "region": {"startLine": finding.line},
-                        }
-                    }
-                ],
-                "partialFingerprints": {"aeppo/v1": finding.fingerprint},
+                "message": {"text": text},
+                "locations": [{"physicalLocation": physical}],
+                "partialFingerprints": {"aeppo/v1": fingerprint_for(finding) if fingerprint_for is not None else finding.fingerprint},
             }
         )
     document = {
