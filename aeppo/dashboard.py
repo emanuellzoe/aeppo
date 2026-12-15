@@ -80,8 +80,15 @@ _STYLE = """
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 th{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;white-space:nowrap;overflow-wrap:normal}
-.filters.with-sections{grid-template-columns:minmax(180px,1fr) 160px 160px 200px auto}
-@media(max-width:800px){.filters.with-sections{grid-template-columns:1fr 1fr}}
+.filters.wide{grid-template-columns:minmax(180px,1fr) 160px 160px 200px auto}
+@media(max-width:800px){.filters.wide{grid-template-columns:1fr 1fr}}
+.summary{margin:0 0 20px}
+.summary h2{margin-bottom:4px}
+.summary .muted{margin-bottom:10px}
+.summary td.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.summary th.num{text-align:right}
+@media(max-width:800px){.summary .rules{display:none}}
+.place{background:transparent;border:0;padding:0;text-align:left;color:var(--accent);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere;min-height:24px}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#181c19;--panel:#202521;--ink:#e8ece4;--muted:#abb5a7;--line:#394238;--accent:#9cc5a6;--soft:#303e32;--high:#ff9a91;--medium:#e4c171;--low:#a0c4e5}}
 """
 
@@ -93,7 +100,7 @@ const sections = report.sections;
 const sectionOrder = new Map(sections.map(([key], position) => [key, position]));
 const sectionLabel = key => (sections.find(([k]) => k === key) || [key, key])[1];
 const byId = id => document.getElementById(id);
-const search = byId('search'), severity = byId('severity'), rule = byId('rule'), section = byId('section');
+const search = byId('search'), severity = byId('severity'), rule = byId('rule'), section = byId('section'), place = byId('place');
 const where = f => f.line ? f.path + ':' + f.line : f.path;
 const list = byId('list'), detail = byId('detail');
 const pageSize = 100;
@@ -118,6 +125,9 @@ if (section) for (const [key, label] of sections) {
   if (!findings.some(f => f.section === key)) continue;
   const option = node('option', label); option.value = key; section.append(option);
 }
+if (place) for (const key of report.places) {
+  const option = node('option', key); option.value = key; place.append(option);
+}
 function showDetail(index) {
   selected = index;
   detail.replaceChildren();
@@ -135,7 +145,7 @@ function showDetail(index) {
 }
 function update() {
   const query = search.value.trim().toLocaleLowerCase();
-  const filtered = rows.filter(({value:f}) => (!severity.value || f.severity === severity.value) && (!rule.value || f.rule_id === rule.value) && (!section || !section.value || f.section === section.value) && (!query || [f.path,f.rule_id,f.message,f.category,f.confidence,f.recommendation,f.section ? sectionLabel(f.section) : '',f.line ? String(f.line) : ''].some(v => v.toLocaleLowerCase().includes(query))));
+  const filtered = rows.filter(({value:f}) => (!severity.value || f.severity === severity.value) && (!rule.value || f.rule_id === rule.value) && (!section || !section.value || f.section === section.value) && (!place || !place.value || f.place === place.value) &&(!query || [f.path,f.rule_id,f.message,f.category,f.confidence,f.recommendation,f.section ? sectionLabel(f.section) : '',f.line ? String(f.line) : ''].some(v => v.toLocaleLowerCase().includes(query))));
   const pages = Math.max(1,Math.ceil(filtered.length/pageSize)); page = Math.min(page,pages-1);
   byId('result-count').textContent = filtered.length + ' of ' + findings.length + ' findings';
   byId('page-number').textContent = 'Page ' + (page+1) + ' of ' + pages;
@@ -153,8 +163,12 @@ function update() {
   }
   if (!visible.some(row => row.index === selected)) showDetail(visible.length ? visible[0].index : -1);
 }
-for (const control of [search,severity,rule,section].filter(Boolean)) control.addEventListener(control === search ? 'input' : 'change',() => {page=0;update();});
-byId('reset').addEventListener('click',() => {search.value='';severity.value='';rule.value='';if (section) section.value='';page=0;update();search.focus();});
+for (const control of [search,severity,rule,section,place].filter(Boolean)) control.addEventListener(control === search ? 'input' : 'change',() => {page=0;update();});
+byId('reset').addEventListener('click',() => {search.value='';severity.value='';rule.value='';if (section) section.value='';if (place) place.value='';page=0;update();search.focus();});
+// The summary table's places pick the Place filter; their text came from the report and was escaped.
+for (const button of document.querySelectorAll('button.place')) button.addEventListener('click',() => {
+  search.value='';severity.value='';rule.value='';place.value=button.dataset.place;page=0;selected=-1;update();place.scrollIntoView({block:'start'});place.focus();
+});
 byId('previous').addEventListener('click',() => {page--;update();});
 byId('next').addEventListener('click',() => {page++;update();});
 update();
@@ -176,6 +190,50 @@ _TITLES = {"scan": "Scan findings", "check": "Repository check", "inventory": "T
 def _sections():
     from aeppo.check import SECTIONS
     return [[key, heading] for key, heading, _affects in SECTIONS]
+
+
+TOP_LEVEL = "(top level)"
+
+
+def _place(kind, finding):
+    """Where a finding belongs in the summary: the tool, project or file an inventory or watch
+    finding names, or the first folder of a scan path (one repository when a folder of repositories
+    was scanned)."""
+    if kind in {"inventory", "watch"}:
+        return finding["path"]
+    path = finding["path"].replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    head, separator, _rest = path.lstrip("/").partition("/")
+    return head if separator and head else TOP_LEVEL
+
+
+def _summary(report):
+    """Findings counted per place, most severe first; None when everything is in one place."""
+    kind = report["kind"]
+    if kind not in {"scan", "inventory", "watch"}:
+        return None
+    counts = {}
+    for finding in report["findings"]:
+        entry = counts.setdefault(_place(kind, finding), {"high": 0, "medium": 0, "low": 0, "rules": {}})
+        entry[finding["severity"]] += 1
+        entry["rules"][finding["rule_id"]] = entry["rules"].get(finding["rule_id"], 0) + 1
+    if len(counts) < 2:
+        return None
+    return sorted(counts.items(), key=lambda item: (-item[1]["high"], -item[1]["medium"], -(item[1]["high"] + item[1]["medium"] + item[1]["low"]), item[0]))
+
+
+def _summary_html(kind, summary):
+    word = "repository or folder" if kind == "scan" else "place"
+    rows = "".join(
+        '<tr><td><button type="button" class="place" data-place="{0}">{0}</button></td><td class="num high">{1}</td><td class="num medium">{2}</td><td class="num low">{3}</td><td class="num">{4}</td><td class="mono rules">{5}</td></tr>'.format(
+            escape(place, quote=True), entry["high"] or "", entry["medium"] or "", entry["low"] or "", entry["high"] + entry["medium"] + entry["low"],
+            escape(", ".join("{} ({})".format(rule, count) for rule, count in sorted(entry["rules"].items(), key=lambda item: (-item[1], item[0])))))
+        for place, entry in summary)
+    return ('<section class="extra summary" aria-label="Findings by {word}"><h2>Where the findings are</h2>'
+            '<p class="muted">{count} {word}s with findings, most severe first. Select one to list only its findings.</p>'
+            '<div class="tablewrap"><table><thead><tr><th>{heading}</th><th class="num">High</th><th class="num">Medium</th><th class="num">Low</th><th class="num">Total</th><th class="rules">Rules</th></tr></thead><tbody>{rows}</tbody></table></div></section>').format(
+        word=word, count=len(summary), heading="Repository or folder" if kind == "scan" else "Place", rows=rows)
 
 
 def _extra_html(report):
@@ -204,7 +262,9 @@ def render(report, report_name):
         report = {"kind": "scan", "findings": report}
     kind = report.get("kind", "scan")
     sections = _sections() if kind == "check" else []
-    data = json.dumps({"findings": report["findings"], "sections": sections}, ensure_ascii=True).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+    summary = _summary(dict(report, kind=kind))
+    findings = [dict(finding, place=_place(kind, finding)) for finding in report["findings"]] if summary else report["findings"]
+    data = json.dumps({"findings": findings, "sections": sections, "places": [place for place, _entry in summary or ()]}, ensure_ascii=True).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
     policy = "default-src 'none'; script-src 'sha256-{}'; style-src 'sha256-{}'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'".format(_digest(_SCRIPT), _digest(_STYLE))
     verdict = ""
     if report.get("verdict") in _VERDICTS:
@@ -216,18 +276,21 @@ def render(report, report_name):
         verdict = '<div class="verdict {}" role="status"><strong>{}</strong><span>{}</span>{}</div>'.format(
             report["verdict"], label, escape(text), '<p class="muted mono">{}</p>'.format(escape(source)) if source else "")
     section_control = '<label>Section<select id="section"><option value="">All sections</option></select></label>' if sections else ""
+    if summary:
+        section_control = '<label>{}<select id="place"><option value="">{}</option></select></label>'.format(
+            "Repository" if kind == "scan" else "Place", "All repositories and folders" if kind == "scan" else "All places")
     return """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>aeppo dashboard</title><style>{style}</style></head>
 <body><main><header><div class="brand">aeppo<span>Security report / dashboard</span></div><span class="offline">Offline · read-only</span></header>
 <div class="intro"><div><h1>{title}</h1><p class="muted" id="report-name">{name}</p></div><p class="muted">Saved report. No live scan.</p></div>
 {verdict}<section class="stats" aria-label="Report summary"><div class="stat"><b id="total">0</b><span>total findings</span></div><div class="stat"><b class="high" id="count-high">0</b><span>high</span></div><div class="stat"><b class="medium" id="count-medium">0</b><span>medium</span></div><div class="stat"><b class="low" id="count-low">0</b><span>low</span></div><div class="stat"><b id="files">0</b><span>affected {places}</span></div></section>
-<div class="filters{filters_class}"><label>Search findings<input id="search" type="search" placeholder="File, rule, message or recommendation" autocomplete="off"></label><label>Severity<select id="severity"><option value="">All severities</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label><label>Rule<select id="rule"><option value="">All rules</option></select></label>{section_control}<button id="reset" class="reset" type="button">Reset filters</button></div>
+{summary}<div class="filters{filters_class}"><label>Search findings<input id="search" type="search" placeholder="File, rule, message or recommendation" autocomplete="off"></label><label>Severity<select id="severity"><option value="">All severities</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label><label>Rule<select id="rule"><option value="">All rules</option></select></label>{section_control}<button id="reset" class="reset" type="button">Reset filters</button></div>
 <div class="workspace"><section class="results" aria-label="Findings"><div class="list-heading"><span id="result-count" role="status" aria-live="polite">Loading report…</span><span>Severity / location</span></div><div class="list" id="list"></div><div class="pager"><button id="previous" type="button">Previous</button><span id="page-number"></span><button id="next" type="button">Next</button></div></section><section id="detail" class="detail" aria-label="Finding details"></section></div>
 {extra}<noscript><p>Enable JavaScript to inspect this offline report. No network access is needed.</p></noscript>
 <footer><span>Findings need context. No findings is not a guarantee of safety.</span><span>Reports may contain sensitive information. Keep this file private; report text is not redacted.</span></footer></main>
 <script id="report-data" type="application/json">{data}</script><script>{script}</script></body></html>
 """.format(policy=escape(policy, quote=True), style=_STYLE, title=_TITLES.get(kind, "Findings"), name=escape(report_name), verdict=verdict, places="locations" if kind in {"inventory", "watch"} else "files",
-           filters_class=" with-sections" if sections else "", section_control=section_control, extra=_extra_html(report), data=data, script=_SCRIPT)
+           filters_class=" wide" if sections or summary else "", section_control=section_control, summary=_summary_html(kind, summary) if summary else "", extra=_extra_html(report), data=data, script=_SCRIPT)
 
 
 MAX_REPORT_BYTES = 10 * 1024 * 1024
