@@ -179,6 +179,43 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn('id="section"', html)
         self.assertIn("affected locations", html)
 
+    def test_inventory_summary_counts_findings_per_place(self):
+        import re
+        from aeppo.dashboard import render, validate
+        attack = 'project <b onclick="x">evil</b>'
+        def item(where, severity, rule="VULN001"):
+            return {"rule_id": rule, "severity": severity, "where": where, "message": "m", "recommendation": "r"}
+        inventory = {"verdict": "review", "checked_online": True, "sources": [],
+                     "findings": [item("npm global eslint", "medium")] * 3 + [item(attack, "high"), item(attack, "low", "MAL001"), item("credentials SSH key", "medium", "CRED002")]}
+        html = render(validate(inventory), "inventory.json")
+        self.assertNotIn(attack, html)
+        self.assertIn("Where the findings are", html)
+        self.assertIn('id="place"', html)
+        rows = re.findall(r'<tr><td><button type="button" class="place" data-place="([^"]*)">', html)
+        # Most severe first: the place with a high finding, then the most medium findings.
+        self.assertEqual(rows, ['project &lt;b onclick=&quot;x&quot;&gt;evil&lt;/b&gt;', "npm global eslint", "credentials SSH key"])
+        self.assertIn('<td class="num high">1</td><td class="num medium"></td><td class="num low">1</td><td class="num">2</td><td class="mono rules">MAL001 (1), VULN001 (1)</td>', html)
+        data = json.loads(re.search(r'<script id="report-data" type="application/json">(.*?)</script>', html, re.S).group(1))
+        self.assertEqual(data["places"][0], attack)
+        self.assertEqual({finding["place"] for finding in data["findings"]}, set(data["places"]))
+
+    def test_scan_summary_groups_by_first_folder_only_when_there_are_several(self):
+        import re
+        from aeppo.dashboard import render, validate
+        one = render(validate([self.finding(path="src/a.py"), self.finding(path="src/b.py")]), "scan.json")
+        self.assertNotIn("Where the findings are", one)
+        self.assertNotIn('id="place"', one)
+        html = render(validate([self.finding(path="repo-a/src/a.py", severity="high"), self.finding(path="./repo-b/x.py"),
+                                self.finding(path=".github/workflows/ci.yml"), self.finding(path="setup.py")]), "scan.json")
+        rows = re.findall(r'data-place="([^"]*)"', html)
+        self.assertEqual(rows, ["repo-a", "(top level)", ".github", "repo-b"])  # equal counts: by name
+        self.assertIn("Repository or folder", html)
+
+    def test_check_report_has_no_place_summary(self):
+        from aeppo.dashboard import render, validate
+        check = dict(source="demo", commit=None, verdict="review", reasons=[], findings=[self.finding(path="a/x.py"), self.finding(path="b/y.py")])
+        self.assertNotIn("Where the findings are", render(validate(check), "check.json"))
+
     def test_watch_state_with_history(self):
         with TemporaryDirectory() as directory:
             state = Path(directory) / "state"
