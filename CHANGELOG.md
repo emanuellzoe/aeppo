@@ -4,6 +4,7 @@ All notable changes to aeppo. Versions follow [Semantic Versioning](https://semv
 
 ## Unreleased
 
+- CI: a new job runs `aeppo inventory`, `aeppo watch run` (twice), `watch status` and `dashboard --watch` for real on Ubuntu, macOS and Windows, offline and into a temporary state folder, so platform-specific paths are tested on each system and not only with a faked platform. It never installs the schedule.
 - `aeppo inventory --format sarif` writes SARIF 2.1.0 for SARIF viewers and other tools. Each result points at the file or folder it is about (a credential file, an extension or global package folder), has a fingerprint that is stable between runs, and names the tool for package advisories. Paths under the home folder are relative to a `HOME` base that is described but not given, so the report does not carry the user name; paths elsewhere (such as `/opt/homebrew`) are absolute `file://` URIs.
 
 ## 0.28.0 (2026-12-13)
