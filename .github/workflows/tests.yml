@@ -39,3 +39,40 @@ jobs:
       - name: Scan-speed benchmark
         if: matrix.python-version == '3.12'
         run: python scripts/benchmark.py --max-ratio 120
+
+  # aeppo watch and inventory read different places on each system. The unit tests fake the
+  # platform; this job runs the real commands on each runner, offline, into a temporary state folder.
+  # It never installs the schedule (no launchd, systemd or Task Scheduler changes on the runner).
+  watch:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      AEPPO_STATE_DIR: ${{ github.workspace }}/../aeppo-watch-state
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Watch and inventory unit tests
+        run: |
+          for name in watch inventory dashboard; do python -m unittest discover -s tests -p "test_$name.py" -v; done
+      - name: Real watch runs, status and dashboard
+        run: |
+          # Exit codes 0 (clear), 1 (review) and 3 (danger) are results; 2 is an error.
+          check() { "$@" && return 0; code=$?; [ "$code" -ne 2 ] || { echo "error from: $*"; exit 1; }; }
+          check python -m aeppo inventory --offline --projects . --format json --output inventory.json
+          check python -m aeppo watch run --offline --projects .
+          check python -m aeppo watch run --offline --projects .
+          python -m aeppo watch status
+          test "$(wc -l < "$AEPPO_STATE_DIR/history.jsonl")" -eq 2
+          python -m aeppo dashboard --watch --output watch.html
+          python -m aeppo dashboard inventory.json --output inventory.html
+          grep -q "Checks, newest first" watch.html
