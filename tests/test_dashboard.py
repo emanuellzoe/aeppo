@@ -153,7 +153,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("owner/repo", html)
         self.assertIn("affected files", html)
         home = str(Path.home())
-        self.assertIn("~/code/demo", render(validate(dict(check, source=home + "/code/demo")), "check.json"))
+        demo = os.path.join("code", "demo")  # the system's separator, as aeppo check gives it
+        self.assertIn("~" + os.sep + demo, render(validate(dict(check, source=os.path.join(home, demo))), "check.json"))
         self.assertIn('id="section"', html)
         data = json.loads(re.search(r'<script id="report-data" type="application/json">(.*?)</script>', html, re.S).group(1))
         keys = [key for key, _label in data["sections"]]

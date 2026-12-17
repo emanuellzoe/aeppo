@@ -62,7 +62,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Watch and inventory unit tests
-        run: python -m unittest tests.test_watch tests.test_inventory tests.test_dashboard -v
+        run: |
+          for name in watch inventory dashboard; do python -m unittest discover -s tests -p "test_$name.py" -v; done
       - name: Real watch runs, status and dashboard
         run: |
           # Exit codes 0 (clear), 1 (review) and 3 (danger) are results; 2 is an error.
