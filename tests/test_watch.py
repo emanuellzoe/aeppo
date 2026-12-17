@@ -73,7 +73,7 @@ class WatchRunTests(unittest.TestCase):
         code, text = self.check([])
         self.assertEqual(code, 0)  # a new item alone does not change the exit code
         self.assertIn("1 new startup item(s) since", text)
-        self.assertIn("  LaunchAgents com.example.new (~{}): /Applications/New.app/Contents/MacOS/New --bg".format(os.path.join("", "Library", "LaunchAgents", "com.example.new.plist")), text)
+        self.assertIn("  LaunchAgents com.example.new (~{}{}): /Applications/New.app/Contents/MacOS/New --bg".format(os.sep, os.path.join("Library", "LaunchAgents", "com.example.new.plist")), text)
         self.assertEqual(self.notes, [("aeppo: new startup item", "1 new startup item(s): LaunchAgents com.example.new (~/Library/LaunchAgents/com.example.new.plist)")])
         history = [json.loads(line) for line in (self.state / "history.jsonl").read_text().splitlines()]
         self.assertEqual([entry["new_startup"] for entry in history], [0, 0, 1])
