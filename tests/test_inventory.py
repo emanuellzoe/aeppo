@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from aeppo import inventory, osv
 
@@ -70,6 +70,24 @@ class FakeHome:
         self.directory.cleanup()
 
 
+class InventoryMetadataTests(unittest.TestCase):
+    def test_pipx_metadata_stops_at_header_boundary_with_lf_or_crlf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "demo-tool" / "lib" / "python3.12" / "site-packages"
+            metadata = site / "demo_tool-0.5.0.dist-info" / "METADATA"
+            metadata.parent.mkdir(parents=True)
+            for newline in (b"\n", b"\r\n"):
+                with self.subTest(newline=newline):
+                    metadata.write_bytes(newline.join([
+                        b"Metadata-Version: 2.1", b"Name: demo_tool", b"Version: 0.5.0", b"",
+                        b"Name: not-a-header", b"Version: 999.0", b"",
+                    ]))
+                    tools = inventory._pipx_tools(root)
+                    self.assertEqual([(tool.name, tool.version) for tool in tools], [("demo-tool", "0.5.0")])
+                    self.assertEqual([(p.name, p.version) for p in tools[0].packages], [("demo-tool", "0.5.0")])
+
+
 class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.fake = FakeHome()
@@ -109,7 +127,7 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("-> pipx upgrade demo-tool", text)
         self.assertIn("-> cargo install --locked demo-grep", text)
         self.assertNotIn(str(self.home), text)  # paths under home are shown as ~
-        self.assertIn("~/Library/pnpm/global/v11/abc123", text)
+        self.assertIn(os.path.join("~", "Library", "pnpm", "global", "v11", "abc123"), text)
 
     def test_offline_makes_no_requests(self):
         def refuse(*_args):
@@ -142,7 +160,7 @@ class InventoryTests(unittest.TestCase):
             code = inventory.run(home=self.home, env={}, system_paths=False, projects=[work], client=osv.Client(fetch=fake), fetch_marketplace=lambda url: {"malicious": []})
         text = out.getvalue()
         self.assertEqual(code, 1)
-        self.assertIn("projects (~/work): 1 with lockfiles, 1 package version(s)", text)
+        self.assertIn("projects ({}): 1 with lockfiles, 1 package version(s)".format(os.path.join("~", "work")), text)
         self.assertIn("[REVIEW] app-a (project): 1 advisory(ies) in 1 package version(s) (1 high)", text)
         self.assertIn("-> lodash 4.17.15 (1 high): upgrade to 9.9.9 or later", text)
         self.assertNotIn("app-b", text)
@@ -232,8 +250,8 @@ class InventoryTests(unittest.TestCase):
             code = inventory.run(offline=True, home=self.home, env=env, system_paths=False)
         text = out.getvalue()
         self.assertEqual(code, 1)  # BREW001 is low; the .vsix extension sets the verdict
-        self.assertIn("Homebrew formulae (~/brew/Cellar): 4 installed\n", text)
-        self.assertIn("Homebrew casks (~/brew/Caskroom): 2 installed\n", text)
+        self.assertIn("Homebrew formulae ({}): 4 installed\n".format(os.path.join("~", "brew", "Cellar")), text)
+        self.assertIn("Homebrew casks ({}): 2 installed\n".format(os.path.join("~", "brew", "Caskroom")), text)
         self.assertIn("[low] tapped 2.0 (Homebrew formulae): Homebrew tapped 2.0 was installed from the third-party tap someone/tools.", text)
         self.assertIn("[low] local-file 0.1 (Homebrew formulae): Homebrew local-file 0.1 was installed from a local or unknown formula file, not a tap.", text)
         self.assertIn("[low] odd-app 1.0 (Homebrew casks)", text)
@@ -242,19 +260,21 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn("brew upgrade", text)
 
     def test_homebrew_npm_upgrades_with_brew(self):
-        source = inventory.Source("npm", "npm global", Path("/opt/homebrew/lib/node_modules"))
+        # These are POSIX install locations even when the test host is Windows.
+        source = inventory.Source("npm", "npm global", PurePosixPath("/opt/homebrew/lib/node_modules"))
         tool = inventory.Tool("npm", "npm", "11.0.0", source.root / "npm", [], {})
         self.assertEqual(inventory.upgrade_command(source, tool), "brew upgrade node")
-        self.assertEqual(inventory.upgrade_command(source._replace(root=Path("/x/lib/node_modules")), tool), "npm install -g --prefix /x npm@latest")
+        self.assertEqual(inventory.upgrade_command(source._replace(root=PurePosixPath("/x/lib/node_modules")), tool), "npm install -g --prefix /x npm@latest")
 
     def test_npm_upgrade_names_the_prefix(self):
         root = self.home / ".nvm" / "versions" / "node" / "v24.0.0" / "lib" / "node_modules"
         source = inventory.Source("npm", "npm global", root)
         tool = inventory.Tool("npm", "eslint", "10.0.0", root / "eslint", [], {})
-        self.assertEqual(inventory.upgrade_command(source, tool, self.home), "npm install -g --prefix ~/.nvm/versions/node/v24.0.0 eslint@latest")
-        self.assertEqual(inventory.upgrade_command(source._replace(root=Path("/opt/homebrew/lib/node_modules")), tool), "npm install -g --prefix /opt/homebrew eslint@latest")
-        windows = source._replace(root=Path("/AppData/Roaming/npm/node_modules"))
-        self.assertEqual(inventory.upgrade_command(windows, tool), "npm install -g --prefix /AppData/Roaming/npm eslint@latest")
+        expected_prefix = os.path.join("~", ".nvm", "versions", "node", "v24.0.0")
+        self.assertEqual(inventory.upgrade_command(source, tool, self.home), "npm install -g --prefix {} eslint@latest".format(expected_prefix))
+        self.assertEqual(inventory.upgrade_command(source._replace(root=PurePosixPath("/opt/homebrew/lib/node_modules")), tool), "npm install -g --prefix /opt/homebrew eslint@latest")
+        windows = source._replace(root=PureWindowsPath("C:/Users/Developer/AppData/Roaming/npm/node_modules"))
+        self.assertEqual(inventory.upgrade_command(windows, tool), "npm install -g --prefix C:\\Users\\Developer\\AppData\\Roaming\\npm eslint@latest")
 
     def test_pnpm_hash_links_are_read_once(self):
         root = self.home / "Library" / "pnpm" / "global" / "v11"

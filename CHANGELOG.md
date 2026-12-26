@@ -5,6 +5,9 @@ All notable changes to aeppo. Versions follow [Semantic Versioning](https://semv
 ## Unreleased
 
 - `aeppo dashboard` adds a "Where the findings are" table when findings are in more than one place: high, medium and low counts and the rules found, per repository or top-level folder for a scan (one row per project when a folder of projects was scanned), and per tool, project or credential for an inventory or watch report. Selecting a row, or the new Repository/Place filter, lists only that place's findings.
+- Fixed: pipx package metadata with Windows CRLF line endings could read `Name:` or `Version:` lines from the long description as header fields, leaving the tool's version unknown or changing the dependency name/version sent to OSV. Only the metadata header is now parsed, for both LF and CRLF files.
+- CI: inventory path assertions distinguish native paths from explicit POSIX/Windows examples; the mocked Task Scheduler test is no longer skipped on Windows by a POSIX-only class guard. The watch smoke job accepts only documented result codes 0/1/3 and fails on all other statuses, with regression coverage.
+- CI: a new job runs `aeppo inventory`, `aeppo watch run` (twice), `watch status` and `dashboard --watch` for real on Ubuntu, macOS and Windows, offline and into a temporary state folder, so platform-specific paths are tested on each system and not only with a faked platform. It never installs the schedule.
 - `aeppo inventory --format sarif` writes SARIF 2.1.0 for SARIF viewers and other tools. Each result points at the file or folder it is about (a credential file, an extension or global package folder), has a fingerprint that is stable between runs, and names the tool for package advisories. Paths under the home folder are relative to a `HOME` base that is described but not given, so the report does not carry the user name; paths elsewhere (such as `/opt/homebrew`) are absolute `file://` URIs.
 
 ## 0.28.0 (2026-12-13)
