@@ -200,7 +200,9 @@ def _dist_info(directory):
         text = safe_io.read_text(directory / "METADATA", _MAX_METADATA_BYTES)
     except OSError:
         return None
-    header = text.split("\n\n", 1)[0]
+    # METADATA uses an RFC-style header: CRLF and LF both end at a blank line.
+    # The body may itself contain Name/Version-looking lines; never parse those.
+    header = text.replace("\r\n", "\n").split("\n\n", 1)[0]
     fields = dict(_METADATA_FIELD.findall(header))
     if "Name" in fields and "Version" in fields:
         return re.sub(r"[-_.]+", "-", fields["Name"]).lower(), fields["Version"]

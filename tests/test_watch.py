@@ -114,8 +114,8 @@ class NotificationTests(unittest.TestCase):
         self.assertNotIn("evil", " ".join(command[1:-2]))
 
 
-@unittest.skipUnless(hasattr(os, "getuid"), "POSIX only")
 class InstallTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "getuid"), "LaunchAgent installation needs a POSIX uid")
     def test_install_and_uninstall(self):
         calls = []
 
@@ -177,7 +177,7 @@ class InstallTests(unittest.TestCase):
             units = home / ".config" / "systemd" / "user"
             service = (units / "aeppo-watch.service").read_text()
             timer = (units / "aeppo-watch.timer").read_text()
-            self.assertIn('ExecStart="/opt/py 3/bin/python3" "-I" "-m" "aeppo" "watch" "run" "--notify" "--projects" "{}"'.format(home / "my code"), service)
+            self.assertIn('ExecStart="/opt/py 3/bin/python3" "-I" "-m" "aeppo" "watch" "run" "--notify" "--projects" {}'.format(watch._systemd_quote(str(home / "my code"))), service)
             self.assertIn("Type=oneshot", service)
             self.assertIn("WorkingDirectory=", service)
             self.assertIn("OnCalendar=*-*-* 07:05:00", timer)
@@ -186,7 +186,7 @@ class InstallTests(unittest.TestCase):
             self.assertIn("07:05", out.getvalue())
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 watch.status(home=home, env={"AEPPO_STATE_DIR": str(home / "state")}, platform="linux")
-            self.assertIn("installed (~/.config/systemd/user/aeppo-watch.timer)", out.getvalue())
+            self.assertIn("installed ({})".format(os.path.join("~", ".config", "systemd", "user", "aeppo-watch.timer")), out.getvalue())
             calls.clear()
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(watch.uninstall(home=home, runner=runner, platform="linux", env={}), 0)

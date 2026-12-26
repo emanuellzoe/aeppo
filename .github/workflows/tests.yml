@@ -63,11 +63,11 @@ jobs:
           python-version: "3.12"
       - name: Watch and inventory unit tests
         run: |
-          for name in watch inventory dashboard; do python -m unittest discover -s tests -p "test_$name.py" -v; done
+          for name in watch inventory dashboard ci_watch; do python -m unittest discover -s tests -p "test_$name.py" -v; done
       - name: Real watch runs, status and dashboard
         run: |
           # Exit codes 0 (clear), 1 (review) and 3 (danger) are results; 2 is an error.
-          check() { "$@" && return 0; code=$?; [ "$code" -ne 2 ] || { echo "error from: $*"; exit 1; }; }
+          check() { "$@" && return 0; code=$?; case "$code" in 1|3) return 0 ;; *) printf 'unexpected exit %s from: %s\n' "$code" "$*" >&2; return 1 ;; esac; }
           check python -m aeppo inventory --offline --projects . --format json --output inventory.json
           check python -m aeppo watch run --offline --projects .
           check python -m aeppo watch run --offline --projects .
