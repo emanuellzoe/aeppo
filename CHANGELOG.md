@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.29.0 (2026-12-29)
 
 - `aeppo dashboard` adds a "Where the findings are" table when findings are in more than one place: high, medium and low counts and the rules found, per repository or top-level folder for a scan (one row per project when a folder of projects was scanned), and per tool, project or credential for an inventory or watch report. Selecting a row, or the new Repository/Place filter, lists only that place's findings.
 - Fixed: pipx package metadata with Windows CRLF line endings could read `Name:` or `Version:` lines from the long description as header fields, leaving the tool's version unknown or changing the dependency name/version sent to OSV. Only the metadata header is now parsed, for both LF and CRLF files.
