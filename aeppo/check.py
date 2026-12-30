@@ -40,7 +40,7 @@ SECTIONS = (
     ("secrets", "Credentials committed to the repository (a risk to the project, not to you)", False),
 )
 # Strong signs of malicious intent wherever they appear.
-_STRONG_RULES = {"MAL001", "NET001", "SH002", "SH003", "PY006", "AGT004"}
+_STRONG_RULES = {"MAL001", "MAL002", "OBF003", "NET001", "SH002", "SH003", "PY006", "AGT004"}
 # Sections that run without the reader deciding to run the project's code.
 _AUTOMATIC = {"open", "agent", "install", "build"}
 _INSTALL_NAMES = {"setup.py", "package.json", "composer.json", "Gemfile", "extconf.rb"}

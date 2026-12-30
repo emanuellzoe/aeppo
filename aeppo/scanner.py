@@ -59,6 +59,17 @@ def _binary_format(path):
         return None
 
 
+def _disguised(path):
+    """Return True when ``path`` is named like a font or image but holds text."""
+    if path.suffix.lower() not in rules_opaque.DISGUISE_SUFFIXES:
+        return False
+    try:
+        with open(str(path), "rb") as handle:
+            return rules_opaque.disguised_text(handle.read(rules_opaque.HEADER_BYTES))
+    except OSError:
+        return False
+
+
 def _fingerprint(rule_id, line_text):
     normalized = " ".join(line_text.split())
     return hashlib.sha256("{}\0{}".format(rule_id, normalized).encode("utf-8")).hexdigest()[:16]
@@ -179,7 +190,7 @@ def _candidate_files(target, include_ignored=False, skipped=None):
         subdirectories[:] = [name for name in subdirectories if name in _ENTERED_HIDDEN_DIRECTORIES or (not name.startswith(".") and name not in _IGNORED_DIRECTORIES)]
         for name in files:
             path = Path(directory, name)
-            if path.is_file() and (_supported(path) or _binary_format(path)):
+            if path.is_file() and (_supported(path) or _binary_format(path) or _disguised(path)):
                 candidates.append(path)
     return sorted(path for path in candidates if not outside(path))
 
@@ -195,7 +206,7 @@ def scan_path(path: Union[str, Path], excludes: Optional[List[str]] = None, max_
     if max_file_size <= 0:
         raise ValueError("max_file_size must be greater than zero")
     if target.is_file():
-        if not _supported(target) and not _binary_format(target):
+        if not _supported(target) and not _binary_format(target) and not _disguised(target):
             raise ValueError("Unsupported file type: {}".format(target.suffix or target.name))
         if target.stat().st_size > max_file_size and not _binary_format(target):
             return []
@@ -229,6 +240,16 @@ def scan_path(path: Union[str, Path], excludes: Optional[List[str]] = None, max_
     return findings
 
 
+def _opaque_findings(display_path, items):
+    found = []
+    for line_number, rule_id, severity, message in items:
+        finding = _finding(display_path, line_number, rule_id, message)
+        if severity:
+            finding.severity = severity
+        found.append(finding)
+    return found
+
+
 def scan_file(path: Union[str, Path], honor_suppressions: bool = True) -> List[Finding]:
     """Statically scan supported source files and dependency manifests."""
     file_path = Path(path)
@@ -239,6 +260,9 @@ def scan_file(path: Union[str, Path], honor_suppressions: bool = True) -> List[F
     lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
     display_path = str(file_path)
     suffix = file_path.suffix.lower()
+    if _disguised(file_path):
+        opaque = rules_opaque.disguise_findings(file_path.name, "\n".join(lines)) + rules_opaque.campaign_findings(lines)
+        return _finalize(_opaque_findings(display_path, opaque), lines, honor_suppressions)
     findings = rules_secrets.secret_findings(display_path, lines)
     agent_kind = rules_agent.kind(file_path)
     if agent_kind:
@@ -251,6 +275,8 @@ def scan_file(path: Union[str, Path], honor_suppressions: bool = True) -> List[F
         return _finalize(findings, lines, honor_suppressions)
     if suffix in _DOCUMENT_EXTENSIONS:
         return _finalize(findings, lines, honor_suppressions)
+    # Infected projects: any code or config file can carry a campaign's loader.
+    findings.extend(_opaque_findings(display_path, rules_opaque.campaign_findings(lines) + rules_opaque.hidden_code_findings(lines)))
     code_language = rules_code.language(file_path)
     is_shell = suffix in rules_shell.SHELL_EXTENSIONS or file_path.name in rules_shell.SHELL_NAMES or (not suffix and bool(lines) and rules_shell.has_shell_shebang(lines[0]))
     if suffix in _SOURCE_EXTENSIONS or code_language or is_shell:
@@ -259,11 +285,7 @@ def scan_file(path: Union[str, Path], honor_suppressions: bool = True) -> List[F
         opaque = rules_opaque.blob_findings(lines)
         opaque += rules_opaque.packed_findings(lines, "js" if suffix in _JS_EXTENSIONS else "other", {line for line, *_ in opaque})
         opaque += rules_opaque.homoglyph_findings(lines)
-        for line_number, rule_id, severity, message in opaque:
-            finding = _finding(display_path, line_number, rule_id, message)
-            if severity:
-                finding.severity = severity
-            findings.append(finding)
+        findings.extend(_opaque_findings(display_path, opaque))
     if file_path.name == "requirements.txt":
         findings.extend(rules_deps.scan_requirements(display_path, lines))
     elif file_path.name == "package.json":

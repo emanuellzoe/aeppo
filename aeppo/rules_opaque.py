@@ -1,5 +1,7 @@
-"""Content a reviewer cannot read: committed executables (BIN001), encoded blobs (OBF001),
-minified or packed source (OBF002) and lookalike letters in identifiers (SRC002).
+"""Content a reviewer cannot read: committed executables (BIN001), fonts and images that are text
+(BIN002), encoded blobs (OBF001), minified or packed source (OBF002), code pushed out of view by
+whitespace (OBF003), markers of known malware campaigns (MAL002) and lookalike letters in
+identifiers (SRC002).
 
 Binaries are recognized by their header bytes only; nothing is loaded or run.
 """
@@ -34,6 +36,68 @@ def executable_format(header):
         if offset + 4 <= len(header) and header[offset:offset + 4] == b"PE\0\0":
             return "PE"
     return None
+
+
+# Fonts and images are binary formats: every real one has NUL bytes in its first few kilobytes.
+# A file with one of these names that reads as text is something else under a harmless name; the
+# PolinRider campaign ships its loader as public/fonts/fa-solid-400.woff2.
+DISGUISE_SUFFIXES = {".woff", ".woff2", ".ttf", ".otf", ".eot", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"}
+_LFS_POINTER = b"version https://git-lfs.github.com/spec/"
+_CODE_WORDS = re.compile(r"\b(?:function|require|import|eval|return|var|const|let|module\.exports|global)\b|=>")
+
+
+def disguised_text(header):
+    """Return True when ``header`` (the first bytes of a font or image file) is text, not the format."""
+    header = header.lstrip(b"\xef\xbb\xbf")
+    if not header.strip() or b"\0" in header or header.startswith(_LFS_POINTER):
+        return False
+    printable = sum(1 for byte in header if byte in (9, 10, 13) or 32 <= byte < 127 or byte >= 128)
+    return printable >= len(header) * 0.95
+
+
+def disguise_findings(name, text):
+    """Return [(line, rule_id, severity, message)]: one BIN002 for a font or image that is text."""
+    kind = "font" if name.lower().endswith((".woff", ".woff2", ".ttf", ".otf", ".eot")) else "image"
+    if _CODE_WORDS.search(text):
+        return [(1, "BIN002", "high", "This {} file is JavaScript or other code, not a {}; malware hides loaders under asset names.".format(kind, kind))]
+    return [(1, "BIN002", None, "This {} file is plain text, not a {}.".format(kind, kind))]
+
+
+# Code placed after a long run of spaces or tabs sits far off screen in editors and diffs: the
+# PolinRider campaign appends its loader to next.config.js, postcss.config.js and similar files
+# after about 280 spaces. Alignment padding in tables and comments stays well below this.
+_PADDED_CODE = re.compile(r"\S([ \t]{150,})(\S.*)$")
+_PADDED_PUNCTUATION = re.compile(r"[;(){}=]")
+
+
+def hidden_code_findings(lines):
+    """Return [(line, rule_id, severity, message)]: one OBF003 per file, at the first padded line."""
+    for line_number, line in enumerate(lines, start=1):
+        match = _PADDED_CODE.search(line)
+        if match and _PADDED_PUNCTUATION.search(match.group(2)):
+            message = "Code starts after {} blank characters on this line, out of view in editors and diffs.".format(len(match.group(1)))
+            return [(line_number, "OBF003", None, message)]
+    return []
+
+
+# Strings the PolinRider / "Contagious Interview" loaders write into infected JavaScript
+# (github.com/orgs/community/discussions/188732). Each is specific enough not to appear in
+# ordinary code: global['!'] holds the campaign tag, the second pattern names its string table.
+_CAMPAIGN_MARKERS = (
+    ("PolinRider", re.compile(r"""global\s*\[\s*['"](?:!|_V)['"]\s*\]\s*=\s*['"][A-Z]?\d+-\d+""")),
+    ("PolinRider", re.compile(r"""\b_\$_1e42\b""")),
+    ("PolinRider", re.compile(r"""global\s*\[\s*['"]r['"]\s*\]\s*=\s*require\b.{0,40}\bglobal\.m\s*=\s*module\b""")),
+)
+
+
+def campaign_findings(lines):
+    """Return [(line, rule_id, severity, message)]: one MAL002 per file, at the first marker."""
+    for line_number, line in enumerate(lines, start=1):
+        for campaign, pattern in _CAMPAIGN_MARKERS:
+            if pattern.search(line):
+                message = "Contains a marker of the {} malware campaign; this file was likely infected.".format(campaign)
+                return [(line_number, "MAL002", None, message)]
+    return []
 
 
 # Base64 runs of 400+ characters mixing cases and digits, or hex runs of 400+ digits. Images and
