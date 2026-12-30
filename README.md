@@ -226,6 +226,7 @@ aeppo inventory --format sarif --output inventory.sarif # for a SARIF viewer, su
 | Startup items | launchd plists in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`; systemd user units (`~/.config/systemd/user`) and XDG autostart entries (`~/.config/autostart`). Nothing is loaded |
 | Shell startup files | `~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.zlogin`, `~/.zlogout`, `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.profile`, fish's `config.fish` (and `ZDOTDIR`); read as text, never sourced |
 | Global git config | `~/.gitconfig` and `~/.config/git/config`, and the hooks in the folder `core.hooksPath` names |
+| Running processes (macOS and Linux) | Node.js, Bun and Deno processes that run inline code (`node -e`, `--eval`, `-p`, `deno eval`) with no terminal attached, read from `/proc` on Linux and from `/bin/ps` on macOS (run without a shell). The inline code is never shown or stored |
 | Credentials on disk | SSH private keys in `~/.ssh` (is there a passphrase?), NEAR (`~/.near-credentials`) and Solana (`~/.config/solana`) keys, and the token files of npm, PyPI, AWS, git (`~/.git-credentials`), netrc, GitHub CLI, cargo, RubyGems, Kubernetes, Docker, Vercel, Google Cloud and Terraform; tokens written in shell startup files; with `--projects`, `.env` files at the top of each project. Only where they are, what kind and how many are reported, never a value |
 | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and Kiro extensions | `extensions.json` (or each extension's `package.json`), without versions marked obsolete |
 
@@ -247,6 +248,7 @@ Only package names, ecosystems and versions are sent to OSV.dev. Credential valu
 | `PER003` | Launch item or startup entry whose program is in a temporary or shared folder, `~/Downloads`, `~/Library/Caches`, or is a hidden file (medium) |
 | `PER004` | Shell startup file that sets `NODE_OPTIONS` to `--require`/`--import` a module, sets `BASH_ENV`, or puts a temporary folder first on `PATH` (medium) |
 | `NPM001` | npm's own `lib/cli.js`, `bin/npm-cli.js` or `bin/npx-cli.js` is over 32 KB, has a line over 1000 characters, code hidden after padding or a campaign marker: malware appends its loader there so it runs on every npm command (high, `DANGER`) |
+| `PROC001` | Node.js, Bun or Deno running inline code (`node -e`, `--eval`, `-p`, `deno eval`) with no terminal attached, the way the PolinRider loader keeps running after it is started; medium, or high (`DANGER`) when the code starts programs, evaluates or decodes data, uses the network, or is 500+ characters. The message gives the pid, parent and what the code does, never the code |
 | `PER005` | Global git config with `core.hooksPath` or a `core.fsmonitor` command, which run in every repository (low) |
 | `CRED001` | Credential stored in plain text in a known file, a secret-looking value in a shell startup file, or secret-looking values in a project `.env` (low: this is what an infostealer copies) |
 | `CRED002` | Private key without a passphrase or encryption: SSH keys, Solana keypairs, NEAR mainnet keys (medium) |
