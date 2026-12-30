@@ -1,7 +1,9 @@
 name: Action smoke test
 
 on:
+  # Pull requests are tested by the pull_request event; branch pushes would run every job twice.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
