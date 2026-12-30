@@ -4,7 +4,8 @@ Only metadata files are read: package.json and npm's hidden lockfile, pnpm-lock.
 ``*.dist-info/METADATA``, cargo's ``.crates2.json``, Homebrew's ``INSTALL_RECEIPT.json``, editor
 ``extensions.json``, the MCP server configs of AI agents, and the places where programs are set to
 start by themselves (launch agents, systemd user units, shell startup files, global git config).
-npm's own entry files (lib/cli.js, bin/npm-cli.js) are read as text to spot an appended loader.
+npm's own entry files (lib/cli.js, bin/npm-cli.js) are read as text to spot an appended loader, and
+the process table (/proc, or /bin/ps on macOS) is read for loaders running inline code.
 Credential files are checked for what they hold (kind and count), never for the values. No installed tool is ever run, because
 running a tool is exactly what a compromised one wants.
 """
@@ -19,7 +20,7 @@ import urllib.request
 from collections import namedtuple
 from pathlib import Path
 
-from aeppo import credentials, lockfiles, mcp, osv, persistence, rules_opaque, rules_vulns, safe_io
+from aeppo import credentials, lockfiles, mcp, osv, persistence, processes, rules_opaque, rules_vulns, safe_io
 from aeppo.findings import SEVERITY_ORDER, make_finding
 
 Source = namedtuple("Source", "kind label root")
@@ -29,10 +30,10 @@ Tool = namedtuple("Tool", "source name version location packages extra")
 MARKETPLACE_CONTROL_URL = "https://main.vscode-cdn.net/extensions/marketplace.json"
 _MAX_METADATA_BYTES = 256 * 1024
 _EDITORS = ((".vscode", "VS Code"), (".vscode-insiders", "VS Code Insiders"), (".vscode-oss", "VSCodium"), (".cursor", "Cursor"), (".windsurf", "Windsurf"), (".kiro", "Kiro"))
-_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "brew": "Homebrew", "cask": "Homebrew cask", "extensions": "editor extensions", "mcp": "MCP servers", "startup": "startup items", "shell": "shell startup file", "git": "git config", "credentials": "credentials", "envfiles": "env file", "projects": "project"}
+_KINDS = {"npm": "npm global", "pnpm": "pnpm global", "pipx": "pipx", "cargo": "cargo install", "brew": "Homebrew", "cask": "Homebrew cask", "extensions": "editor extensions", "mcp": "MCP servers", "startup": "startup items", "shell": "shell startup file", "git": "git config", "credentials": "credentials", "envfiles": "env file", "projects": "project", "processes": "running process"}
 # Sources that hold no packages, and the word used to count what they hold.
-_NO_PACKAGES = {"extensions", "brew", "cask", "mcp", "startup", "shell", "git", "credentials", "envfiles"}
-_COUNT_WORD = {"mcp": "configured", "startup": "found", "shell": "read", "git": "read", "credentials": "found", "envfiles": "with secrets", "projects": "with lockfiles"}
+_NO_PACKAGES = {"extensions", "brew", "cask", "mcp", "startup", "shell", "git", "credentials", "envfiles", "processes"}
+_COUNT_WORD = {"mcp": "configured", "startup": "found", "shell": "read", "git": "read", "credentials": "found", "envfiles": "with secrets", "projects": "with lockfiles", "processes": "suspicious"}
 _HOMEBREW_ROOTS = ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew")
 
 
@@ -108,6 +109,9 @@ def discover(home=None, env=None, system_paths=True):
         sources.append(Source("git", "global git config", home))
     if credentials.present(home, env):
         sources.append(Source("credentials", "credentials on disk", home))
+    if system_paths and processes.supported():
+        # Live state, not files: left out with system_paths=False like other machine-wide places.
+        sources.append(Source("processes", "running processes", Path("/")))
     return sources
 
 
@@ -420,7 +424,14 @@ def _envfile_tools(root, home=None):
     return [Tool("envfiles", item.name, "", item.path, [], {"notes": item.notes}) for item in credentials.env_files(root, show)]
 
 
-_HOME_READERS = {"mcp": _mcp_tools, "startup": _startup_tools, "shell": _shell_tools, "git": _git_tools, "credentials": _credential_tools, "envfiles": _envfile_tools}
+def _process_tools(root, home=None):
+    tools = []
+    for process, name, severity, message in processes.findings(processes.running()):
+        tools.append(Tool("processes", name, "", Path(process.argv[0]), [], {"notes": [("PROC001", message, 1, severity)]}))
+    return tools
+
+
+_HOME_READERS = {"processes": _process_tools, "mcp": _mcp_tools, "startup": _startup_tools, "shell": _shell_tools, "git": _git_tools, "credentials": _credential_tools, "envfiles": _envfile_tools}
 
 
 def collect(sources, errors=None, home=None, env=None):
@@ -493,7 +504,7 @@ def upgrade_command(source, tool, home=None):
 
 _UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}", "cargo": "cargo install --locked {}"}
 # Findings whose recommendation is shown in place of an upgrade command.
-_NOTE_RULES = {"NPM001", "EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004", "PER001", "PER002", "PER003", "PER004", "PER005", "CRED001", "CRED002", "CRED003", "CRED004"}
+_NOTE_RULES = {"PROC001", "NPM001", "EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004", "PER001", "PER002", "PER003", "PER004", "PER005", "CRED001", "CRED002", "CRED003", "CRED004"}
 
 
 def tool_rows(inventory, found, home=None):
@@ -527,8 +538,12 @@ def findings(inventory, results=None, malicious=None, details=None, home=None):
             entries.extend((label, None, package) for package in tool.packages)
             location = display(tool.location, home)
             for note in tool.extra.get("notes", []):
-                rule_id, message, line = (tuple(note) + (1,))[:3]
-                found.append(make_finding(label, line, rule_id, message))
+                rule_id, message = note[0], note[1]
+                line = note[2] if len(note) > 2 else 1
+                finding = make_finding(label, line, rule_id, message)
+                if len(note) > 3 and note[3]:
+                    finding.severity = note[3]
+                found.append(finding)
             if source.kind in {"brew", "cask"} and tool.extra.get("receipt") and not _official_tap(tool.extra.get("tap")):
                 tap = tool.extra.get("tap")
                 origin = "the third-party tap {}".format(tap) if isinstance(tap, str) and tap else "a local or unknown formula file, not a tap"
@@ -552,7 +567,7 @@ def packages_of(inventory):
 
 
 def verdict(found):
-    if any(finding.rule_id in {"MAL001", "EXT001", "NPM001"} for finding in found):
+    if any(finding.rule_id in {"MAL001", "EXT001", "NPM001"} or (finding.rule_id == "PROC001" and finding.severity == "high") for finding in found):
         return "danger"
     if any(SEVERITY_ORDER.get(finding.severity, 1) >= SEVERITY_ORDER["medium"] for finding in found):
         return "review"
@@ -560,7 +575,7 @@ def verdict(found):
 
 
 _VERDICT_TEXT = {
-    "danger": "DANGER: a malicious package or extension is installed, or npm itself was modified. Remove it and treat this machine's credentials as exposed.",
+    "danger": "DANGER: a malicious package or extension is installed, npm itself was modified, or a hidden loader is running. Remove it and treat this machine's credentials as exposed.",
     "review": "REVIEW: installed tools have known vulnerabilities or came from outside the marketplace; upgrade or check them.",
     "clear": "NO KNOWN ISSUES in the installed versions that were checked (this is not a guarantee of safety).",
 }
@@ -569,7 +584,7 @@ _EXIT = {"danger": 3, "review": 1, "clear": 0}
 
 def _version_text(source, tool):
     """" 1.2.3" after a tool's name; nothing for projects, startup items, config files and MCP servers without a pinned version."""
-    if source.kind in {"projects", "startup", "shell", "git", "credentials", "envfiles"} or (source.kind == "mcp" and not tool.version):
+    if source.kind in {"projects", "startup", "shell", "git", "credentials", "envfiles", "processes"} or (source.kind == "mcp" and not tool.version):
         return ""
     return " " + (tool.version or "?")
 
