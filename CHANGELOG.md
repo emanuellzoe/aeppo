@@ -10,6 +10,7 @@ All notable changes to aeppo. Versions follow [Semantic Versioning](https://semv
   - `MAL002` (high): a known campaign marker (`global['!']='4-1928'` and its siblings, the string table name, the `global['r']=require` prelude) in a code or config file.
   - `aeppo inventory` reports `NPM001` (high) when npm's own `lib/cli.js`, `bin/npm-cli.js` or `bin/npx-cli.js` is oversized, packed, padded or marked; the campaign appends its loader there to run on every npm command. The files are read as text, never run.
   - `MAL002` and `OBF003` make `aeppo check` say `DANGER`, and `NPM001` makes `aeppo inventory` say `DANGER`.
+- CI: the Tests and Action smoke workflows run on pushes to `main` and on pull requests, not on every branch push too, so each pull request commit is tested once. Duplicate macOS jobs waiting for a runner were being cancelled and blocking merges.
 
 ## 0.29.0 (2026-12-29)
 
