@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo inventory` and `aeppo watch` read the running processes on macOS and Linux and report `PROC001` for a Node.js, Bun or Deno process that runs inline code (`node -e`, `--eval`, `-p`, `deno eval`) with no terminal attached: the PolinRider loader keeps itself alive this way without writing its payload to disk. It is high, and makes the verdict `DANGER`, when the code starts programs, evaluates or decodes data, uses the network or is 500+ characters long; otherwise medium. Linux is read from `/proc` without running anything, macOS from `/bin/ps` without a shell. The inline code is never shown or stored, only its length and what it does. Windows is not covered yet.
+
 ## 0.30.0 (2026-12-30)
 
 - Detection for the PolinRider / "Contagious Interview" campaign that infects JavaScript projects through fake coding tests and npm packages ([community discussion](https://github.com/orgs/community/discussions/188732)):
