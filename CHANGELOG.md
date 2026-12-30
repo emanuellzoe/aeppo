@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- CI: the Tests and Action smoke workflows run on pushes to `main` and on pull requests, not on every branch push too, so each pull request commit is tested once. Duplicate macOS jobs waiting for a runner were being cancelled and blocking merges.
+
 ## 0.29.0 (2026-12-29)
 
 - `aeppo dashboard` adds a "Where the findings are" table when findings are in more than one place: high, medium and low counts and the rules found, per repository or top-level folder for a scan (one row per project when a folder of projects was scanned), and per tool, project or credential for an inventory or watch report. Selecting a row, or the new Repository/Place filter, lists only that place's findings.
