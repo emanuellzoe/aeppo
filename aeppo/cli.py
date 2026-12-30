@@ -3,7 +3,7 @@ import fnmatch
 import sys
 from pathlib import Path
 
-from aeppo import __version__, lockfiles, osv, rules_vulns
+from aeppo import __version__, history, lockfiles, osv, rules_vulns
 from aeppo.config import CONFIG_NAME, find_config, load_config
 from aeppo.report import format_json, format_sarif, format_text
 from aeppo.scanner import SEVERITY_ORDER, _supported, filter_findings, load_baseline, scan_path
@@ -57,6 +57,8 @@ def _scan_targets(args, settings, errors):
             if not _supported(target) and (args.skip_unsupported or (settings["osv"] and lockfiles.kind(target))):
                 continue
         findings = scan_path(target, excludes=settings["exclude"], max_file_size=settings["max_file_size"], errors=errors, include_ignored=args.include_ignored)
+        if args.branches and target.is_dir():
+            findings += history.scan(target, settings["max_file_size"], settings["exclude"], errors)
         results.extend((finding, target) for finding in findings)
     return results
 
@@ -85,6 +87,7 @@ def main(argv=None):
     scan_parser.add_argument("--exclude", action="append", default=[], help="exclude a relative path glob; may be repeated")
     scan_parser.add_argument("--max-file-size", type=int, default=None, metavar="BYTES", help="skip files larger than this (default: 1048576)")
     scan_parser.add_argument("--include-ignored", action="store_true", help="also scan untracked files git ignores and folders tagged with CACHEDIR.TAG (build output such as target/)")
+    scan_parser.add_argument("--branches", action="store_true", help="also check every other branch and tag of a git repository for infected files (MAL002, OBF003, BIN002), read from git's object database without checking anything out")
     scan_parser.add_argument("--min-severity", choices=list(SEVERITY_ORDER), default=None, help="report only findings at or above this severity (default: low)")
     scan_parser.add_argument("--disable", action="append", default=[], metavar="RULE", help="turn off a rule ID; may be repeated")
     scan_parser.add_argument("--baseline", type=Path, metavar="FILE", help="ignore findings recorded in a JSON file written by --format json")

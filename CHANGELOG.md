@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- `aeppo scan --branches` also checks every other local branch, remote-tracking branch and tag of a git repository for infected files (`MAL002`, `OBF003`, `BIN002`), since worms such as PolinRider commit or force-push their loader to every branch they can reach while keeping the original author and date. Files are read from git's object database (`git diff-tree` against the checked-out commit and `git cat-file --batch`), so nothing is checked out and no hook, filter or fsmonitor runs; only JavaScript/TypeScript sources and configs, components, `.vscode/tasks.json` and font or image files that differ from the checked-out commit are read. Each infected version is reported once with a count of the other branches carrying it. Partial clones are never fetched from: missing file contents are skipped and counted (git 2.44+; older git skips partial clones).
+
 ## 0.30.0 (2026-12-30)
 
 - Detection for the PolinRider / "Contagious Interview" campaign that infects JavaScript projects through fake coding tests and npm packages ([community discussion](https://github.com/orgs/community/discussions/188732)):
