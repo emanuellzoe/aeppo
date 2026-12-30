@@ -32,6 +32,7 @@ Locations are found from well-known paths and environment variables (`NPM_CONFIG
 ## Checks
 
 - `VULN001` and `MAL001` for every package version OSV.dev knows, with the upgrade that fixes them.
+- `NPM001` when npm's own entry files (`lib/cli.js`, `bin/npm-cli.js`, `bin/npx-cli.js`) were changed: too large, packed, padded or carrying a campaign marker. These three files are read as text; nothing in npm is run.
 - Extensions (implemented: the marketplace malicious list and `.vsix` installs; planned: the rest): publisher, version and install date, and a flag for extensions that declare
   `activationEvents: ["*"]` or `onStartupFinished` (they run in every window) and for extensions
   installed from a `.vsix` file rather than a marketplace.

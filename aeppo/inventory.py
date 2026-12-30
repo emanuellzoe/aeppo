@@ -4,6 +4,7 @@ Only metadata files are read: package.json and npm's hidden lockfile, pnpm-lock.
 ``*.dist-info/METADATA``, cargo's ``.crates2.json``, Homebrew's ``INSTALL_RECEIPT.json``, editor
 ``extensions.json``, the MCP server configs of AI agents, and the places where programs are set to
 start by themselves (launch agents, systemd user units, shell startup files, global git config).
+npm's own entry files (lib/cli.js, bin/npm-cli.js) are read as text to spot an appended loader.
 Credential files are checked for what they hold (kind and count), never for the values. No installed tool is ever run, because
 running a tool is exactly what a compromised one wants.
 """
@@ -18,7 +19,7 @@ import urllib.request
 from collections import namedtuple
 from pathlib import Path
 
-from aeppo import credentials, lockfiles, mcp, osv, persistence, rules_vulns, safe_io
+from aeppo import credentials, lockfiles, mcp, osv, persistence, rules_opaque, rules_vulns, safe_io
 from aeppo.findings import SEVERITY_ORDER, make_finding
 
 Source = namedtuple("Source", "kind label root")
@@ -161,8 +162,42 @@ def _npm_tools(root):
         if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not isinstance(data.get("version"), str):
             continue
         packages = [lockfiles.Package("npm", data["name"], data["version"], 1)] + _nested_npm_packages(manifest.parent)
-        tools.append(Tool("npm", data["name"], data["version"], manifest.parent, packages, {}))
+        extra = {"notes": npm_tamper_notes(manifest.parent)} if data["name"] == "npm" else {}
+        tools.append(Tool("npm", data["name"], data["version"], manifest.parent, packages, extra))
     return tools
+
+
+# npm's entry points are a few lines that load the rest: bin/npm-cli.js is two lines, lib/cli.js a
+# few hundred bytes in npm 9+ and a few kilobytes before. The PolinRider campaign appends tens of
+# kilobytes of obfuscated loader to lib/cli.js so it runs again on every npm command.
+_NPM_ENTRY_FILES = ("lib/cli.js", "bin/npm-cli.js", "bin/npx-cli.js")
+_NPM_ENTRY_MAX_BYTES = 32 * 1024
+_NPM_ENTRY_MAX_LINE = 1000
+
+
+def npm_tamper_notes(package_dir):
+    """Return NPM001 notes for npm entry files that are too large, packed, padded or marked."""
+    notes = []
+    for relative in _NPM_ENTRY_FILES:
+        path = package_dir / relative
+        try:
+            size = path.stat().st_size
+            text = safe_io.read_text(path, 4 * 1024 * 1024)
+        except (OSError, ValueError):
+            continue
+        lines = text.splitlines()
+        reasons = []
+        if size > _NPM_ENTRY_MAX_BYTES:
+            reasons.append("is {} KB where npm ships a few".format(size // 1024))
+        if any(len(line) > _NPM_ENTRY_MAX_LINE for line in lines):
+            reasons.append("has a line of packed code")
+        if rules_opaque.hidden_code_findings(lines):
+            reasons.append("has code hidden after a long run of spaces")
+        if rules_opaque.campaign_findings(lines):
+            reasons.append("carries a PolinRider malware marker")
+        if reasons:
+            notes.append(("NPM001", "npm's {} {}; malware appends its loader here to run on every npm command.".format(relative, " and ".join(reasons)), 1))
+    return notes
 
 
 def _pnpm_tools(root):
@@ -458,7 +493,7 @@ def upgrade_command(source, tool, home=None):
 
 _UPGRADE = {"npm": "npm install -g {}@latest", "pnpm": "pnpm add -g {}@latest", "pipx": "pipx upgrade {}", "cargo": "cargo install --locked {}"}
 # Findings whose recommendation is shown in place of an upgrade command.
-_NOTE_RULES = {"EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004", "PER001", "PER002", "PER003", "PER004", "PER005", "CRED001", "CRED002", "CRED003", "CRED004"}
+_NOTE_RULES = {"NPM001", "EXT001", "EXT002", "BREW001", "MCP001", "MCP002", "MCP003", "MCP004", "PER001", "PER002", "PER003", "PER004", "PER005", "CRED001", "CRED002", "CRED003", "CRED004"}
 
 
 def tool_rows(inventory, found, home=None):
@@ -517,7 +552,7 @@ def packages_of(inventory):
 
 
 def verdict(found):
-    if any(finding.rule_id in {"MAL001", "EXT001"} for finding in found):
+    if any(finding.rule_id in {"MAL001", "EXT001", "NPM001"} for finding in found):
         return "danger"
     if any(SEVERITY_ORDER.get(finding.severity, 1) >= SEVERITY_ORDER["medium"] for finding in found):
         return "review"
@@ -525,7 +560,7 @@ def verdict(found):
 
 
 _VERDICT_TEXT = {
-    "danger": "DANGER: a malicious package or extension is installed. Remove it and treat this machine's credentials as exposed.",
+    "danger": "DANGER: a malicious package or extension is installed, or npm itself was modified. Remove it and treat this machine's credentials as exposed.",
     "review": "REVIEW: installed tools have known vulnerabilities or came from outside the marketplace; upgrade or check them.",
     "clear": "NO KNOWN ISSUES in the installed versions that were checked (this is not a guarantee of safety).",
 }

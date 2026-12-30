@@ -184,7 +184,7 @@ aeppo check owner/repo --no-osv                     # no network use besides the
 
 | Verdict | When | Exit code |
 |---|---|---|
-| `DANGER` | A strong sign of malicious behaviour (`MAL001`, `NET001`, `SH002`, `SH003`, `PY006`) outside tests and examples, or a high-severity finding in something that runs on open, install or build | `3` |
+| `DANGER` | A strong sign of malicious behaviour (`MAL001`, `MAL002`, `OBF003`, `NET001`, `SH002`, `SH003`, `PY006`, `AGT004`) outside tests and examples, or a high-severity finding in something that runs on open, install or build | `3` |
 | `REVIEW` | A medium- or high-severity finding in its code, install, build, open or dependency sections, or a strong sign of malicious behaviour in its tests and examples | `1` |
 | `NO KNOWN ISSUES` | Nothing above. Other findings in tests and examples, CI workflows and committed credentials are listed but do not change the verdict | `0` |
 
@@ -212,7 +212,7 @@ aeppo inventory --format html --output inventory.html   # visual report, open it
 aeppo inventory --format sarif --output inventory.sarif # for a SARIF viewer, such as the SARIF Viewer extension for VS Code
 ```
 
-`aeppo inventory` lists the tools installed on this machine and checks every package version they contain, including dependencies, in OSV.dev. It reads metadata files only and never runs an installed tool:
+`aeppo inventory` lists the tools installed on this machine and checks every package version they contain, including dependencies, in OSV.dev. It reads metadata files only (plus npm's own entry files, as text, for `NPM001`) and never runs an installed tool:
 
 | Source | Read from |
 |---|---|
@@ -246,6 +246,7 @@ Only package names, ecosystems and versions are sent to OSV.dev. Credential valu
 | `PER002` | Shell startup file that replaces `sudo`, `su`, `doas`, `passwd`, `login` or `security` with an alias or function, or sets `DYLD_INSERT_LIBRARIES`/`LD_PRELOAD` (high). `alias sudo='sudo '` and aliases that only add flags are not reported |
 | `PER003` | Launch item or startup entry whose program is in a temporary or shared folder, `~/Downloads`, `~/Library/Caches`, or is a hidden file (medium) |
 | `PER004` | Shell startup file that sets `NODE_OPTIONS` to `--require`/`--import` a module, sets `BASH_ENV`, or puts a temporary folder first on `PATH` (medium) |
+| `NPM001` | npm's own `lib/cli.js`, `bin/npm-cli.js` or `bin/npx-cli.js` is over 32 KB, has a line over 1000 characters, code hidden after padding or a campaign marker: malware appends its loader there so it runs on every npm command (high, `DANGER`) |
 | `PER005` | Global git config with `core.hooksPath` or a `core.fsmonitor` command, which run in every repository (low) |
 | `CRED001` | Credential stored in plain text in a known file, a secret-looking value in a shell startup file, or secret-looking values in a project `.env` (low: this is what an infostealer copies) |
 | `CRED002` | Private key without a passphrase or encryption: SSH keys, Solana keypairs, NEAR mainnet keys (medium) |
@@ -413,6 +414,9 @@ SARIF locations are written relative to the working directory, which is the repo
 | `SRC002` | A word in source code mixing Latin letters with lookalike Cyrillic or Greek letters (`pаypal` with a Cyrillic `а`) | Plain non-Latin text is not reported; the message shows the lookalike's code point |
 | `BIN001` | Committed executable or shared library (ELF, Mach-O, PE, Node native addon), recognized by its header bytes, at any size | Java class files, archives and images are not reported |
 | `OBF001` | Base64 or hex blob of 400+ characters in source code; `high` when the same file decodes data and runs code | Image, font and source-map `data:` URIs are skipped; one finding per file |
+| `BIN002` | A font or image file (`.woff2`, `.ttf`, `.png`, `.jpg`, ...) whose first 4 KB are text: no NUL bytes, mostly printable; `high` when the text looks like code. Malware campaigns ship loaders as `public/fonts/fa-solid-400.woff2` | Git LFS pointer files and SVG are not reported |
+| `OBF003` | Code after 150+ spaces or tabs on one line, in any code or config file, which pushes it out of view in editors and diffs (how the PolinRider campaign appends its loader to `next.config.js`, `postcss.config.js` and similar) | Alignment padding below 150 characters and trailing whitespace are not reported; one finding per file |
+| `MAL002` | A marker of a known malware campaign in a code or config file: the PolinRider tag `global['!']='4-1928'` and its siblings, its string table name, and its `global['r']=require` prelude | Markdown is not checked, so write-ups about the campaign stay quiet |
 | `OBF002` | Minified or packed source line (2000+ characters in Python, shell and other languages; 5000+ and `low` in JavaScript) | Long lines that are mostly one string or data table are skipped; one finding per file |
 | `SEC001` | AWS access key ID pattern beginning with `AKIA` | Does not validate the key or determine whether it is active |
 | `SEC002` | GitHub token patterns beginning with `ghp_`, `gho_`, `ghu_`, `ghs_`, or `ghr_` | Does not validate the token |

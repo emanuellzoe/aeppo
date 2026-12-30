@@ -4,6 +4,12 @@ All notable changes to aeppo. Versions follow [Semantic Versioning](https://semv
 
 ## Unreleased
 
+- Detection for the PolinRider / "Contagious Interview" campaign that infects JavaScript projects through fake coding tests and npm packages ([community discussion](https://github.com/orgs/community/discussions/188732)):
+  - `OBF003` (high): code placed after 150+ spaces or tabs on one line, out of view in editors and diffs, in any code or config file. The campaign appends its loader to `next.config.js`, `postcss.config.js`, `tailwind.config.js` and similar files this way.
+  - `BIN002`: a font or image file that is text; `high` when it is code. The campaign ships a loader as `public/fonts/fa-solid-400.woff2`. Git LFS pointers are not reported.
+  - `MAL002` (high): a known campaign marker (`global['!']='4-1928'` and its siblings, the string table name, the `global['r']=require` prelude) in a code or config file.
+  - `aeppo inventory` reports `NPM001` (high) when npm's own `lib/cli.js`, `bin/npm-cli.js` or `bin/npx-cli.js` is oversized, packed, padded or marked; the campaign appends its loader there to run on every npm command. The files are read as text, never run.
+  - `MAL002` and `OBF003` make `aeppo check` say `DANGER`, and `NPM001` makes `aeppo inventory` say `DANGER`.
 - CI: the Tests and Action smoke workflows run on pushes to `main` and on pull requests, not on every branch push too, so each pull request commit is tested once. Duplicate macOS jobs waiting for a runner were being cancelled and blocking merges.
 
 ## 0.29.0 (2026-12-29)

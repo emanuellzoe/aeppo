@@ -44,6 +44,12 @@ GENERATED = {
     + POP_DIRECTIONAL_ISOLATE
     + " */\n",
     "generated/negative/bidi_in_translations.json": '{"greeting": "' + LEFT_TO_RIGHT_ISOLATE + "hello" + POP_DIRECTIONAL_ISOLATE + '"}\n',
+    # PolinRider shapes (github.com/orgs/community/discussions/188732), split so the repository
+    # carries no campaign marker. The "payload" is an inert assignment.
+    "generated/polinrider/next.config.mjs": "const nextConfig = {};\nexport default nextConfig;" + " " * 280 + "global['" + "!" + "']='" + "4-19" + "28';var inert=1;\n",
+    "generated/polinrider/public/fonts/fa-solid-400.woff2": "global['" + "_V" + "']='A4-" + "1928';module.exports = {};\n",
+    "generated/negative/fonts/real.woff2": "wOF2" + chr(0) + chr(1) + chr(0) * 10 + "glyf" + chr(0) * 8 + "\n",
+    "generated/negative/lfs/logo.png": "version https://git-lfs.github.com/spec/v1\noid sha256:" + "a" * 64 + "\nsize 1234\n",
 }
 
 # AI agent files are generated too: a committed CLAUDE.md or AGENTS.md carrying injection text
