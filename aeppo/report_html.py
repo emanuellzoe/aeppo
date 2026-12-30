@@ -269,8 +269,11 @@ def _dependency_table(findings, details):
             '<th>Advisories</th><th>What to do</th><th>Where</th><th>IDs</th></tr></thead><tbody>{}</tbody></table></div>').format("".join(body))
 
 
-def render(source, commit, findings, level, reasons, details, osv_status, sections, section_of, verdict_text, scanned, excerpts):
+def render(source, commit, findings, level, reasons, details, osv_status, sections, section_of, verdict_text, scanned, excerpts, repo_status=None):
     """Return the HTML report as a string."""
+    # Signals about the repository on GitHub are not about a file: listed on their own, not in the tree.
+    about_repository = [finding for finding in findings if section_of(finding) == "repo"]
+    findings = [finding for finding in findings if section_of(finding) != "repo"]
     by_path = {}
     for finding in findings:
         by_path.setdefault(finding.path, []).append(finding)
@@ -311,7 +314,7 @@ def render(source, commit, findings, level, reasons, details, osv_status, sectio
 
     parts.append("<h2>When would something run?</h2><div class=\"cards\">")
     for key, heading, _affects in sections:
-        items = [finding for finding in findings if section_of(finding) == key]
+        items = [finding for finding in findings + about_repository if section_of(finding) == key]
         worst = _worst(items)
         if items:
             counts = ", ".join("{} {}".format(sum(1 for item in items if item.severity == severity), severity) for severity in ("high", "medium", "low") if any(item.severity == severity for item in items))
@@ -320,12 +323,17 @@ def render(source, commit, findings, level, reasons, details, osv_status, sectio
             status = "nothing found"
         if key == "deps" and osv_status:
             status += " · " + osv_status
-        unchecked = key == "deps" and osv_status.lower().startswith("not checked")
+        if key == "repo" and repo_status:
+            status += " · " + repo_status
+        unchecked = (key == "deps" and osv_status.lower().startswith("not checked")) or (key == "repo" and (repo_status or "not checked").lower().startswith("not checked"))
         state = "s-sample" if worst and key == "tests" else "s-" + worst if worst else ("s-unknown" if unchecked else "s-none")
         parts.append('<div class="card {}"><h3>{}</h3><div class="n">{}</div></div>'.format(state, _e(heading), _e(status)))
     parts.append("</div>")
 
     parts.append(_dependency_table(findings, details))
+    if about_repository:
+        rows = "".join('<li><code>{}</code> <span class="badge b-{}">{}</span> {}</li>'.format(_e(item.rule_id), _e(item.severity), _e(item.severity), _e(item.message)) for item in about_repository)
+        parts.append('<h2 id="repo">The repository on GitHub</h2><ul class="reasons">{}</ul>'.format(rows))
 
     parts.append("<h2>Files</h2>")
     parts.append('<div class="legend"><span class="t-high"><span class="dot"></span>high</span><span class="t-medium"><span class="dot"></span>medium or low</span><span class="t-sample"><span class="dot"></span>only in tests or examples (runs only if you run them)</span>'
