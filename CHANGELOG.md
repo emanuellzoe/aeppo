@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.30.0 (2026-12-30)
 
 - Detection for the PolinRider / "Contagious Interview" campaign that infects JavaScript projects through fake coding tests and npm packages ([community discussion](https://github.com/orgs/community/discussions/188732)):
   - `OBF003` (high): code placed after 150+ spaces or tabs on one line, out of view in editors and diffs, in any code or config file. The campaign appends its loader to `next.config.js`, `postcss.config.js`, `tailwind.config.js` and similar files this way.
