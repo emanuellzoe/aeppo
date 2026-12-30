@@ -175,6 +175,7 @@ aeppo check ./already-cloned-repo                   # a local directory, scanned
 aeppo check owner/repo --format json
 aeppo check owner/repo --format html --output report.html   # visual report, open it in a browser
 aeppo check owner/repo --no-osv                     # no network use besides the clone
+aeppo check owner/repo --reputation                 # also ask GitHub how old the account and repository are
 ```
 
 1. **Safe clone.** The repository is cloned with `--depth 1` into a temporary directory that is deleted afterwards. Hooks, submodules, Git LFS, symbolic links (checked out as plain files), stored credentials, and every transport except `https` are turned off.
@@ -189,6 +190,19 @@ aeppo check owner/repo --no-osv                     # no network use besides the
 | `NO KNOWN ISSUES` | Nothing above. Other findings in tests and examples, CI workflows and committed credentials are listed but do not change the verdict | `0` |
 
 Everything under a test or example directory (`tests/`, `spec/`, `fixtures/`, `examples/`, ...) and test files such as `*_test.go` belong to the tests section, including manifests, workflows and committed credentials there (`tests/fixtures/package.json` does not run when you install the project). Vulnerable dependencies keep their own section wherever the lockfile is.
+
+### Repository reputation (`--reputation`)
+
+Fake job-interview and "coding test" repositories usually come from accounts made days earlier, with history dated back to look established. `--reputation` asks the GitHub API three questions, sending only the owner and repository name and no token: the repository, its owner, and its latest 100 commits. The report gets a section with the owner's and repository's creation dates and stars, and these findings:
+
+| Rule | What it reports |
+|---|---|
+| `REP001` | The owner's account (or organization) was created less than 30 days ago (medium) |
+| `REP002` | The repository was created less than 14 days ago (low) |
+| `REP003` | Commits by the owner are dated before the owner's account existed: the dates were set by hand (medium) |
+| `REP004` | Commits are dated in the future (low) |
+
+They are signals, not proof, so they make a check say `REVIEW`, never `DANGER`. A repository transferred to a newer organization is not reported as backdated, because its old commits were written by other accounts. Unauthenticated requests are limited by GitHub to 60 an hour; if the API cannot answer, the section says `NOT CHECKED` and the verdict covers the rest. Local folders and other hosts are not looked up.
 
 Exit code `2` means the check could not run (invalid URL, clone failed, git missing). If OSV.dev cannot be reached, the dependency section says `NOT CHECKED` and the verdict covers the other sections only.
 

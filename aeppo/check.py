@@ -36,6 +36,7 @@ SECTIONS = (
     ("run", "Running its code or scripts", True),
     ("tests", "Running its tests and examples (only when you run them yourself)", True),
     ("deps", "Its dependencies (known vulnerabilities and malware, from OSV.dev)", True),
+    ("repo", "The repository and its owner on GitHub (account and repository age, commit dates)", True),
     ("ci", "Its GitHub Actions workflows (a risk to the project, not to you)", False),
     ("secrets", "Credentials committed to the repository (a risk to the project, not to you)", False),
 )
@@ -137,6 +138,8 @@ def section(finding):
     name = path.name
     if rule_id in {"VULN001", "MAL001"}:
         return "deps"
+    if rule_id.startswith("REP"):
+        return "repo"
     # Files under test and example directories run only when the reader runs them, even when they
     # look like a manifest or a workflow (tests/fixtures/package.json, tests/x/.github/workflows).
     # Credentials there are usually fixtures (a secret scanner's tests are full of fake keys); they
@@ -208,7 +211,7 @@ def _line(finding):
     return "    {}:{}: [{}|{}] {}".format(finding.path, finding.line, finding.rule_id, finding.severity, finding.message)
 
 
-def format_text(source, commit, findings, level, reasons, details, osv_status):
+def format_text(source, commit, findings, level, reasons, details, osv_status, repo_status=None):
     lines = ["aeppo check {}{}".format(source, " (commit {})".format(commit[:12]) if commit else ""), ""]
     lines.append("Verdict: " + _VERDICT_TEXT[level])
     for finding in reasons[:_LIMIT]:
@@ -223,6 +226,8 @@ def format_text(source, commit, findings, level, reasons, details, osv_status):
         lines.append("")
         if key == "deps" and osv_status:
             heading += " [{}]".format(osv_status)
+        if key == "repo" and repo_status:
+            heading += " [{}]".format(repo_status)
         if not items:
             lines.append("{}: nothing found".format(heading))
             continue
@@ -244,10 +249,11 @@ def format_text(source, commit, findings, level, reasons, details, osv_status):
     return "\n".join(lines)
 
 
-def format_json(source, commit, findings, level, reasons):
+def format_json(source, commit, findings, level, reasons, repo_status=None):
     return json.dumps({
         "source": source,
         "commit": commit,
+        "reputation": repo_status,
         "verdict": level,
         "reasons": [{"path": item.path, "line": item.line, "rule_id": item.rule_id} for item in reasons],
         "findings": [dict(item.__dict__, section=section(item)) for item in findings],
@@ -257,11 +263,28 @@ def format_json(source, commit, findings, level, reasons):
 EXIT_CODES = {"clear": 0, "review": 1, "danger": 3}
 
 
-def run(target, ref=None, use_osv=True, output_format="text", out=None, err=None, client=None, max_file_size=1024 * 1024, output=None):
+def _reputation(url, findings, opener, err):
+    """Add REP findings for a GitHub repository; return the status line for the report."""
+    from aeppo import reputation
+    repository = reputation.github_repository(url) if url else None
+    if not repository:
+        return "not checked (only for GitHub repositories)"
+    owner, name = repository
+    try:
+        data, account, commits = reputation.fetch(owner, name, opener)
+    except reputation.ReputationError as error:
+        print("aeppo: warning: could not check the repository on GitHub: {}".format(error), file=err)
+        return "NOT CHECKED: {}".format(error)
+    findings.extend(reputation.findings("github.com/{}/{}".format(owner, name), data, account, commits))
+    return reputation.summary(data, account)
+
+
+def run(target, ref=None, use_osv=True, output_format="text", out=None, err=None, client=None, max_file_size=1024 * 1024, output=None, use_reputation=False, opener=None):
     """Check ``target`` (a URL, ``owner/repo``, or a local directory) and print a report.
 
     ``output_format`` is text, json or html; ``output`` is a path to write the report to instead
-    of ``out``. Returns the exit code: 0 no known issues, 1 review, 3 danger, 2 error.
+    of ``out``. ``use_reputation`` asks the GitHub API about the repository and its owner.
+    Returns the exit code: 0 no known issues, 1 review, 3 danger, 2 error.
     """
     import sys
     out = out or sys.stdout
@@ -269,6 +292,7 @@ def run(target, ref=None, use_osv=True, output_format="text", out=None, err=None
     workspace = None
     try:
         local = Path(target)
+        url = None
         if local.is_dir():
             root, source, commit = local, str(local.resolve()), ""
         else:
@@ -290,18 +314,21 @@ def run(target, ref=None, use_osv=True, output_format="text", out=None, err=None
             except osv.OSVError as error:
                 osv_status = "NOT CHECKED: {}".format(error)
                 print("aeppo: warning: could not check dependencies with OSV.dev: {}".format(error), file=err)
+        repo_status = "not checked (add --reputation)"
+        if use_reputation:
+            repo_status = _reputation(url, findings, opener, err)
         for message in errors:
             print("aeppo: warning: skipped {}".format(message), file=err)
         level, reasons = verdict(findings)
         if output_format == "json":
-            report = format_json(source, commit, findings, level, reasons)
+            report = format_json(source, commit, findings, level, reasons, repo_status)
         elif output_format == "html":
             # Excerpts are read now, while the checked-out copy still exists.
             scanned = [path.relative_to(root).as_posix() for path in _candidate_files(root)]
             report = report_html.render(source, commit, findings, level, reasons, details, osv_status, SECTIONS, section,
-                                        _VERDICT_TEXT[level], scanned, report_html.read_excerpts(root, findings)).rstrip("\n")
+                                        _VERDICT_TEXT[level], scanned, report_html.read_excerpts(root, findings), repo_status).rstrip("\n")
         else:
-            report = format_text(source, commit, findings, level, reasons, details, osv_status)
+            report = format_text(source, commit, findings, level, reasons, details, osv_status, repo_status)
         if output is not None:
             Path(output).write_text(report + "\n", encoding="utf-8")
             print("aeppo: wrote the {} report to {} (verdict: {})".format(output_format, output, level), file=err)

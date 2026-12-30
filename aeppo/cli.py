@@ -98,6 +98,7 @@ def main(argv=None):
     check_parser.add_argument("--ref", help="branch or tag to check instead of the default branch")
     check_parser.add_argument("--format", choices=["text", "json", "html"], default="text", help="html writes a self-contained page with a colour-coded file tree and highlighted lines")
     check_parser.add_argument("--output", type=Path, metavar="FILE", help="write the report to FILE instead of standard output")
+    check_parser.add_argument("--reputation", action="store_true", help="also ask the GitHub API how old the owner's account and the repository are and whether commit dates are plausible (sends the owner and repository name)")
     check_parser.add_argument("--no-osv", action="store_true", help="do not look up dependencies in OSV.dev (no network use besides the clone)")
     inventory_parser = subparsers.add_parser("inventory", help="list globally installed npm/pnpm packages, pipx apps and editor extensions, and check their versions in OSV.dev")
     inventory_parser.add_argument("--format", choices=["text", "json", "html", "sarif"], default="text", help="html writes a self-contained page; sarif is for SARIF viewers (paths under your home folder are relative, without your user name)")
@@ -152,7 +153,7 @@ def main(argv=None):
         return inventory.run(output_format=args.format, output=args.output, offline=args.offline, show_details=args.details, projects=args.projects)
     if args.command == "check":
         from aeppo import check
-        return check.run(args.target, ref=args.ref, use_osv=not args.no_osv, output_format=args.format, output=args.output)
+        return check.run(args.target, ref=args.ref, use_osv=not args.no_osv, output_format=args.format, output=args.output, use_reputation=args.reputation)
 
     errors = []
     details = {}
