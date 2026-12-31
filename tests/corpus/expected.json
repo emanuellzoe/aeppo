@@ -29,7 +29,11 @@
   "pkg/git_dep/package.json": {"expect": ["5:DEP002:medium"], "why": "dependency from a git URL, reported on its own line"},
   "pkg/ordinary/package.json": {"expect": ["4:DEP003:medium"], "why": "ordinary install script gets the review signal only; prepare is not DEP003"},
   "pkg/python/requirements.txt": {"expect": ["1:DEP001:low", "3:DEP002:medium"], "why": "unpinned and direct-URL requirements; the pinned line is quiet"},
+  "pkg/typosquat_npm/package.json": {"expect": ["5:DEP008:medium", "9:DEP008:medium"], "why": "expresss and crossenv are one typo from express and cross-env, the classic npm typosquats"},
+  "pkg/typosquat_python/requirements-dev.txt": {"expect": ["3:DEP008:medium"], "why": "reqeusts swaps two letters of requests"},
+  "pkg/typosquat_pyproject/pyproject.toml": {"expect": ["6:DEP008:medium"], "why": "djnago in the dependency list; the extras bracket in requests[socks] does not end the list"},
 
+  "negative/lookalike_names/package.json": {"expect": [], "why": "real packages one letter from popular ones (preact, prompt, vue2), an npm: alias of express, and a short name"},
   "negative/method_calls_and_strings.py": {"expect": [], "why": "comments, strings, model.eval() and ssh.exec() are not calls to the risky built-ins"},
   "negative/benign_shell_use.py": {"expect": [], "why": "script files, bash -n, literal sh -c, git -c and pty.spawn of a non-shell"},
   "negative/safe_loaders.py": {"expect": [], "why": "json.loads, yaml.safe_load and SafeLoader"},

@@ -1,0 +1,11 @@
+{
+  "name": "corpus-real-lookalikes",
+  "version": "1.0.0",
+  "dependencies": {
+    "preact": "^10.24.0",
+    "prompt": "^1.3.0",
+    "vue2": "^2.7.0",
+    "my-express": "npm:express@^4.21.0",
+    "ws": "^8.18.0"
+  }
+}

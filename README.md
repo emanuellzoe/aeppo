@@ -449,6 +449,7 @@ SARIF locations are written relative to the working directory, which is the repo
 | `DEP002` | Direct URL, VCS, or local dependency reference; in `Cargo.toml`, `git = ...` dependencies and `[patch]` entries (low when pinned with a full `rev`, high over `git://` or `http://`) | Verify the source and pin to an immutable revision |
 | `DEP003` | npm install lifecycle script in `package.json` | Review commands before installing dependencies |
 | `DEP004` | Install or `prepare` script that downloads content and pipes it into a shell or interpreter (`curl ... \| sh`, `bash <(curl ...)`) | Reported in addition to `DEP003` |
+| `DEP008` | Dependency in `package.json`, a `requirements*.txt` file or `pyproject.toml` that is one typing slip away from one of the 10,000 most popular npm or 5,000 most popular PyPI packages and is not a popular package itself (`expresss`, `crossenv`, `reqeusts`, `djnago`) | Offline: the ranked lists ship in `aeppo/data` (refreshed with `scripts/update_popular.py`). A slip is two neighbouring letters swapped, a letter left out, typed twice or next to a neighbouring key, or a separator added, dropped or changed; names under 5 characters, plural `s`, trailing version digits and first-letter changes are not compared, because they are usually other real packages. Medium: a hint to compare the name, not proof |
 
 Python files that cannot be parsed (for example Python 2 sources) fall back to line-based patterns for `PY001` and `PY002`.
 
