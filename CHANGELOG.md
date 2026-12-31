@@ -2,7 +2,7 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
-## Unreleased
+## 0.31.0 (2026-12-30)
 
 - `aeppo check --reputation` asks the GitHub API about the repository and its owner, sending only their names and no token: `REP001` the owner's account is under 30 days old, `REP002` the repository is under 14 days old, `REP003` commits by the owner are dated before the owner's account existed (hand-set dates, typical of fake "coding test" repositories), `REP004` commits dated in the future. They are at most medium, so they make a check say `REVIEW`, never `DANGER`. The text, JSON and HTML reports get a section with the owner's and repository's creation dates and stars; if the API cannot answer, the section says `NOT CHECKED`.
 - `aeppo scan --branches` also checks every other local branch, remote-tracking branch and tag of a git repository for infected files (`MAL002`, `OBF003`, `BIN002`), since worms such as PolinRider commit or force-push their loader to every branch they can reach while keeping the original author and date. Files are read from git's object database (`git diff-tree` against the checked-out commit and `git cat-file --batch`), so nothing is checked out and no hook, filter or fsmonitor runs; only JavaScript/TypeScript sources and configs, components, `.vscode/tasks.json` and font or image files that differ from the checked-out commit are read. Each infected version is reported once with a count of the other branches carrying it. Partial clones are never fetched from: missing file contents are skipped and counted (git 2.44+; older git skips partial clones).
