@@ -2,6 +2,10 @@
 
 All notable changes to aeppo. Versions follow [Semantic Versioning](https://semver.org/); while the version is below 1.0, a minor release can add rules that report new findings on code that was clean before.
 
+## Unreleased
+
+- CI: the real `watch`/`inventory` job also runs on an Intel macOS runner (`macos-15-intel`) next to Apple silicon, because GitHub sometimes cancels arm64 macOS jobs for lack of runners; the test and watch jobs stop after 15 minutes of running instead of GitHub's 6-hour default.
+
 ## 0.31.0 (2026-12-30)
 
 - `aeppo check --reputation` asks the GitHub API about the repository and its owner, sending only their names and no token: `REP001` the owner's account is under 30 days old, `REP002` the repository is under 14 days old, `REP003` commits by the owner are dated before the owner's account existed (hand-set dates, typical of fake "coding test" repositories), `REP004` commits dated in the future. They are at most medium, so they make a check say `REVIEW`, never `DANGER`. The text, JSON and HTML reports get a section with the owner's and repository's creation dates and stars; if the API cannot answer, the section says `NOT CHECKED`.
