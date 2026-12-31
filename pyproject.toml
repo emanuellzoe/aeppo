@@ -36,5 +36,8 @@ aeppo = "aeppo.cli:main"
 [tool.setuptools]
 packages = ["aeppo"]
 
+[tool.setuptools.package-data]
+aeppo = ["data/*.txt"]
+
 [tool.setuptools.dynamic]
 version = { attr = "aeppo.__version__" }

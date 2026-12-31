@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable, List, Optional, Set, Tuple, Union
 
-from aeppo import rules_actions, rules_agent, safe_io, rules_autoexec, rules_code, rules_deps, rules_js, rules_opaque, rules_python, rules_secrets, rules_shell
+from aeppo import lockfiles, rules_actions, rules_agent, safe_io, rules_autoexec, rules_code, rules_deps, rules_js, rules_opaque, rules_python, rules_secrets, rules_shell, typosquat
 from aeppo.findings import RULES, SEVERITY_ORDER, Finding, Rule, make_finding as _finding  # noqa: F401
 from aeppo.rules_js import _JS_EXTENSIONS
 
@@ -39,6 +39,7 @@ def _supported(path):
     return (
         path.suffix.lower() in _SOURCE_EXTENSIONS | _CONFIG_EXTENSIONS | _DOCUMENT_EXTENSIONS | rules_shell.SHELL_EXTENSIONS
         or name in _MANIFEST_NAMES
+        or lockfiles.kind(path) == "requirements.txt"
         or name == ".env"
         or name.startswith(".env.")
         or (not path.suffix and rules_shell.is_shell_script(path))
@@ -250,6 +251,17 @@ def _opaque_findings(display_path, items):
     return found
 
 
+def _typosquats(file_path, lines):
+    """Return [(line, message)] for dependency names that imitate a popular package (DEP008)."""
+    if file_path.name == "package.json":
+        return typosquat.package_json(lines)
+    if file_path.name == "pyproject.toml":
+        return typosquat.pyproject(lines)
+    if lockfiles.kind(file_path) == "requirements.txt":
+        return typosquat.requirements(lines)
+    return []
+
+
 def scan_file(path: Union[str, Path], honor_suppressions: bool = True) -> List[Finding]:
     """Statically scan supported source files and dependency manifests."""
     file_path = Path(path)
@@ -286,6 +298,8 @@ def scan_file(path: Union[str, Path], honor_suppressions: bool = True) -> List[F
         opaque += rules_opaque.packed_findings(lines, "js" if suffix in _JS_EXTENSIONS else "other", {line for line, *_ in opaque})
         opaque += rules_opaque.homoglyph_findings(lines)
         findings.extend(_opaque_findings(display_path, opaque))
+    squats = _typosquats(file_path, lines)
+    findings.extend(_finding(display_path, line_number, "DEP008", message) for line_number, message in squats)
     if file_path.name == "requirements.txt":
         findings.extend(rules_deps.scan_requirements(display_path, lines))
     elif file_path.name == "package.json":

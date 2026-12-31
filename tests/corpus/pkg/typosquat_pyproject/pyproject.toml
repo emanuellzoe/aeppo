@@ -1,0 +1,7 @@
+[project]
+name = "corpus-typosquat"
+version = "1.0.0"
+dependencies = [
+  "requests[socks]>=2.32",
+  "djnago>=5.1",
+]

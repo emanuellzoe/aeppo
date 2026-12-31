@@ -4,6 +4,7 @@ All notable changes to aeppo. Versions follow [Semantic Versioning](https://semv
 
 ## Unreleased
 
+- `DEP008`: a dependency in `package.json` (all dependency sections, and the real name behind an `npm:` alias), a `requirements*.txt` file or `pyproject.toml` (`[project]` dependencies, optional dependencies, `[build-system] requires`, dependency groups, Poetry) is reported when it is one typing slip away from a popular npm or PyPI package and is not popular itself, for example `expresss`, `crossenv`, `reqeusts` or `djnago`. The check is offline: ranked lists of 23,000 npm names (npm-high-impact) and 15,000 PyPI names (hugovk/top-pypi-packages) ship with aeppo, refreshed with `scripts/update_popular.py`. Files named like `requirements-dev.txt` are now scanned too. Known false positive in the benchmark: `eclint` (an EditorConfig linter) next to `eslint` in nvm.
 - CI: the real `watch`/`inventory` job also runs on an Intel macOS runner (`macos-15-intel`) next to Apple silicon, because GitHub sometimes cancels arm64 macOS jobs for lack of runners; the test and watch jobs stop after 15 minutes of running instead of GitHub's 6-hour default.
 
 ## 0.31.0 (2026-12-30)
